@@ -1,10 +1,16 @@
 import * as THREE from 'three';
-import { BODY_R, CAM_OFF, G, H, MAX_HOLD, PERF_R, SPEED, SUN_OFF, UP } from './constants';
+import { BODY_R, CAM_OFF, G, H, MAX_GAP_D, MAX_HOLD, MAX_REACH, MIN_DIST, MIN_HOLD, PERF_R, SPEED, SUN_OFF, UP } from './constants';
+import { MIN_EDGE_GAP, Planner, TINY_W } from './difficulty';
 import { clamp, lerp, pick, rand, smooth } from './util';
 import { Sfx, buzz } from './audio';
 import { Effects } from './effects';
-import { SPECIALS, closest, contains, disposePlat, half, makePlat, makeStartPlat, topY, type Platform, type Special } from './platforms';
+import {
+  CRUMBLE_TIME, MUD_CHARGE, MUD_DIST, SPECIALS, TRAPS, closest, contains, disposePlat, half, makePlat, makeStartPlat, topY,
+  type Platform, type Special, type Trap,
+} from './platforms';
 import { Scenery } from './scenery';
+import { Rabbit } from './rabbit';
+import { Tag } from './tag';
 import { applyWobble, buildModel, disposeModel, getCharacter, type CharModel, type CharacterDef } from './characters';
 
 const V3 = THREE.Vector3;
@@ -30,7 +36,38 @@ export interface HudState {
   skill: SkillHud | null;
   /** name of the current scenery biome */
   biome: string;
+  /** timed skill won from the rabbit chase */
+  buff: { name: string; left: number; color: string } | null;
+  /** score multiplier from the rabbit's 胡萝卜盛宴 (applied after the perfect cap, so a capped perfect can give 64) */
+  mult: number;
 }
+
+type BuffId = 'aim' | 'focus' | 'double';
+const BUFFS: Record<BuffId, { name: string; desc: string; color: string }> = {
+  aim: { name: '兔兔的眼力', desc: '显示落点预测', color: '#4dabf7' },
+  focus: { name: '月兔护佑', desc: '中心判定 ×2.5', color: '#ffd34d' },
+  double: { name: '胡萝卜盛宴', desc: '所有得分 ×2', color: '#ff922b' },
+};
+/** Points for the Nth perfect in a row: 2, 4, 8, 16, then 32 every time after. */
+export const PERFECT_CAP = 32;
+export const perfectPoints = (combo: number) => Math.min(2 ** combo, PERFECT_CAP);
+
+const BUFF_TIME = 25;
+/** hidden landing grace beyond a platform's visible edge */
+const EDGE_GRACE = 0.06;
+/** landings closer than this to the edge wobble */
+const EDGE_WOBBLE = 0.16;
+const TEETER_TIME = 0.4;
+const RABBIT_FROM = 1000;
+const RABBIT_JUMPS = 5;
+const RABBIT_NEED = 60;
+const RABBIT_REWARD = 200;
+
+const TRAP_HINT: Record<Trap, string> = {
+  crumble: '崩塌台！3 秒内必须跳走',
+  mud: '泥沼台：蓄力变慢，跳不远',
+  ice: '冰面台：落地会打滑',
+};
 export interface GameCallbacks {
   onHud(h: HudState): void;
   onGameOver(score: number): void;
@@ -91,6 +128,24 @@ export class Game {
   private luckRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial> | null = null;
   /** debug: force the next platform type */
   forceSpecial: Special = null;
+  forceTrap: Trap | null = null;
+  forceRabbit = false;
+
+  private rabbit: Rabbit;
+  /** jumps to wait before another rabbit may appear */
+  private rabbitCool = 0;
+  private rabbitGain = 0;
+  private rabbitTarget = 0;
+  /** seconds until the rabbit escapes after the last allowed jump (-1 = not pending) */
+  private escapeT = -1;
+  private buff: { id: BuffId; t: number } | null = null;
+  private buffShown = -1;
+  private seenTraps = new Set<Trap>();
+  private planner = new Planner();
+  /** successful landings on the next platform this run (drives difficulty) */
+  private landed = 0;
+  private crumbleTag: Tag;
+  private zoom = 1;
 
   // character rig: root (feet) -> sq (squash) -> flip (body centre) -> hold -> model
   private rig = { root: new THREE.Group(), sq: new THREE.Group(), flip: new THREE.Group(), hold: new THREE.Group() };
@@ -102,6 +157,13 @@ export class Game {
     vel: new V3(), axis: new V3(), th: 0, om: 0, piv: new V3(), p0: new V3(), fallN: new V3(), deadT: 0,
     tx: 0, tvx: 0, tz: 0, tvz: 0, prevPos: new V3(), prevVel: new V3(), blink: 2.5, landBounce: false,
     on: null as Platform | null,
+    /** sliding velocity after landing on ice */
+    slide: new V3(),
+    /** real seconds the current press has been held (holdT is scaled by charge rate) */
+    holdReal: 0,
+    /** edge-landing wobble: time left and the outward direction */
+    teeterT: 0,
+    teeterN: new V3(),
   };
   private fl: Flight | null = null;
   private sk: SkillState = { uses: 0, rescue: 0, shield: false, shieldCount: 0, aimJumps: 0, slowJumps: 0 };
@@ -162,6 +224,8 @@ export class Game {
 
     this.fx = new Effects(s, this.camera, fxLayer);
     this.scenery = new Scenery(s, host, { hemi: this.hemi, sun, ground: this.ground }, this.fx, () => this.plats);
+    this.rabbit = new Rabbit(s, fxLayer, this.fx);
+    this.crumbleTag = new Tag(fxLayer, 'crumble-tag');
     this.bindInput();
     this.resize();
     this.resetWorld();
@@ -220,6 +284,8 @@ export class Game {
     this.off.forEach((f) => f());
     for (const p of this.plats) disposePlat(this.scene, p);
     this.scenery.reset();
+    this.rabbit.dispose();
+    this.crumbleTag.remove();
     this.fx.dispose();
     disposeModel(this.model);
     this.sfx.dispose();
@@ -309,12 +375,22 @@ export class Game {
     this.luck = 0;
     this.jumps = 0;
     this.resetSkills();
+    this.rabbit.reset();
+    this.rabbitCool = 0;
+    this.escapeT = -1;
+    this.buff = null;
+    this.buffShown = -1;
+    this.seenTraps.clear();
+    this.planner.reset();
+    this.landed = 0;
+    this.crumbleTag.hide();
+    this.ch.slide.set(0, 0, 0);
     this.cur = makeStartPlat(this.scene);
     this.plats.push(this.cur);
     this.spawnNext();
     this.scenery.decorateStart(this.cur, this.next);
     const ch = this.ch;
-    Object.assign(ch, { mode: 'idle', s: 1, sv: 0, holdT: 0, deadT: 0, tx: 0, tvx: 0, tz: 0, tvz: 0, on: this.cur, landBounce: false });
+    Object.assign(ch, { mode: 'idle', s: 1, sv: 0, holdT: 0, holdReal: 0, teeterT: 0, deadT: 0, tx: 0, tvx: 0, tz: 0, tvz: 0, on: this.cur, landBounce: false });
     ch.qTilt.identity();
     this.rig.flip.quaternion.identity();
     this.rig.root.position.set(0, H, 0);
@@ -327,18 +403,31 @@ export class Game {
   }
 
   private spawnNext() {
-    const dir = Math.random() < 0.5 ? new V3(1, 0, 0) : new V3(0, 0, -1);
-    const lv = clamp(this.score / 150, 0, 1);
+    const sc = this.score;
+    // difficulty follows successful jumps, not score (see difficulty.ts)
+    const plan = this.planner.plan(this.landed + 1);
+    const dir = plan.alongX ? new V3(1, 0, 0) : new V3(0, 0, -1);
     const chance = this.def.skill.id === 'fortune' ? 0.4 : 0.2;
     let sp: Special = null;
     if (this.jumps >= 2 && !this.cur.special && Math.random() < chance) sp = pick(SPECIALS);
     if (this.forceSpecial) sp = this.forceSpecial;
-    const p = makePlat(this.scene, sp, lv);
+    let trap: Trap | null = null;
+    if (!sp && !this.cur.trap && Math.random() < plan.trapChance) trap = pick(TRAPS);
+    if (this.forceTrap) {
+      trap = this.forceTrap;
+      sp = null;
+    }
+    const p = makePlat(this.scene, sp, plan.size, trap);
     p.dir = dir;
-    const gap = rand(0.55, lerp(2.3, 3.6, lv));
-    const d = half(this.cur, dir) + gap + half(p, dir);
+    const near = half(this.cur, dir) + half(p, dir);
+    // mud shortens the jump, so the next platform must stay within the reduced reach
+    const maxD = this.cur.trap === 'mud' ? MAX_REACH * MUD_DIST * 0.88 : MAX_GAP_D;
+    const minD = near + MIN_EDGE_GAP;
+    const d = clamp(plan.dist, minD, Math.max(minD, maxD));
     p.x = this.cur.x + dir.x * d;
     p.z = this.cur.z + dir.z * d;
+    const width = p.shape === 'box' ? Math.min(p.hw, p.hd) * 2 : p.rEff * 2;
+    this.planner.note(plan.alongX, !sp && !trap && width < TINY_W, d >= plan.farFrom, !!trap);
     p.group.position.set(p.x, 7, p.z);
     p.dropping = true;
     p.dropV = 0;
@@ -346,6 +435,10 @@ export class Game {
     this.scenery.onSpawn(this.cur, p);
     this.next = p;
     this.ch.faceT = Math.atan2(dir.x - 0.8, dir.z + 0.8);
+    if (this.state === 'play') {
+      if (this.rabbit.chasing) this.rabbit.hopTo(p, dir);
+      else if (this.rabbit.phase === 'off' && (this.forceRabbit || (sc >= RABBIT_FROM && this.rabbitCool <= 0 && Math.random() < 0.15))) this.startChase(p, dir);
+    }
     if (this.luck > 0) {
       const zr = this.perfectRadius(true);
       const ring = new THREE.Mesh(new THREE.RingGeometry(zr - 0.07, zr, 48), new THREE.MeshBasicMaterial({ color: '#ffd34d', transparent: true, opacity: 0.9 }));
@@ -364,7 +457,44 @@ export class Game {
   }
 
   private perfectRadius(withLuck = this.luck > 0) {
-    return PERF_R * (withLuck ? 2 : 1) * (this.def.skill.id === 'focus' ? 1.5 : 1);
+    return PERF_R * (withLuck ? 2 : 1) * (this.def.skill.id === 'focus' ? 1.5 : 1) * (this.buff?.id === 'focus' ? 2.5 : 1);
+  }
+
+  // ---------- rabbit chase ----------
+  private startChase(p: Platform, dir: Vec3) {
+    this.forceRabbit = false;
+    this.rabbitGain = 0;
+    this.rabbitTarget = RABBIT_NEED;
+    this.escapeT = -1;
+    this.rabbit.start(p, dir, RABBIT_JUMPS, this.rabbitTarget);
+    const at = new V3(p.x, topY(p) + 2.4, p.z);
+    this.fx.floatText(`兔子出现了！${RABBIT_JUMPS} 跳内再拿 ${this.rabbitTarget} 分就能抓住她`, at, 'small');
+    this.fx.burst(at.clone().add(new V3(0, -1.6, 0)), ['#ffffff', '#ffd6e0', '#ffe066'], 20);
+    [880, 1175, 1568].forEach((f, i) => this.sfx.tone('triangle', f, 0, 0.16, 0.07, i * 0.07));
+  }
+
+  private catchRabbit() {
+    this.rabbit.caught();
+    this.rabbitCool = 15;
+    this.escapeT = -1;
+    const id = pick(Object.keys(BUFFS) as BuffId[]);
+    const b = BUFFS[id];
+    const at = this.rig.root.position.clone().add(new V3(0, 2.6, 0));
+    this.fx.floatText('抓到兔子啦！', at, 'perfect');
+    this.fx.floatText(`获得限时技能「${b.name}」· ${b.desc} ${BUFF_TIME} 秒`, at.clone().add(new V3(0, -0.9, 0)), 'small', 0.25);
+    [784, 988, 1175, 1568, 1976].forEach((f, i) => this.sfx.tone('triangle', f, 0, 0.3, 0.08, i * 0.07));
+    buzz(30);
+    this.buff = { id, t: BUFF_TIME };
+    this.buffShown = -1;
+    setTimeout(() => this.state === 'play' && this.addScore(RABBIT_REWARD, at.clone().add(new V3(0, 0.8, 0)), 'perfect'), 450);
+  }
+
+  private escapeRabbit() {
+    this.escapeT = -1;
+    this.rabbitCool = 15;
+    this.rabbit.escape(this.next.dir);
+    this.fx.floatText('兔子逃走了…', new V3(this.next.x, topY(this.next) + 2.2, this.next.z), 'small');
+    this.sfx.tone('sine', 700, 300, 0.3, 0.07);
   }
 
   private skillHud(): SkillHud | null {
@@ -398,13 +528,24 @@ export class Game {
   }
 
   private emitHud() {
-    this.cb.onHud({ score: this.score, combo: this.combo, luck: this.luck, jumps: this.jumps, skill: this.skillHud(), biome: this.scenery.biome.name });
+    const b = this.buff;
+    this.cb.onHud({
+      score: this.score, combo: this.combo, luck: this.luck, jumps: this.jumps, skill: this.skillHud(), biome: this.scenery.biome.name,
+      buff: b ? { name: `${BUFFS[b.id].name} · ${BUFFS[b.id].desc}`, left: Math.ceil(b.t), color: BUFFS[b.id].color } : null,
+      mult: b?.id === 'double' ? 2 : 1,
+    });
   }
 
   private addScore(pts: number, pos: Vec3, cls = '') {
+    if (this.buff?.id === 'double') pts *= 2;
     this.score += pts;
     this.scenery.setScore(this.score);
     this.fx.floatText('+' + pts, pos, cls);
+    if (this.rabbit.chasing) {
+      this.rabbitGain += pts;
+      this.rabbit.need = this.rabbitTarget - this.rabbitGain;
+      if (this.rabbit.need <= 0) this.catchRabbit();
+    }
     this.emitHud();
   }
 
@@ -420,13 +561,19 @@ export class Game {
     this.sfx.init();
     ch.mode = 'charge';
     ch.holdT = 0;
+    ch.holdReal = 0;
     ch.on.held = true;
     if (ch.on.special === 'energy' && !ch.on.used) ch.on.energyT = 0;
     this.sfx.chargeStart(MAX_HOLD / this.chargeRate());
   }
 
   private chargeRate() {
-    return this.sk.slowJumps > 0 ? 0.6 : 1;
+    return (this.sk.slowJumps > 0 ? 0.6 : 1) * (this.ch.on?.trap === 'mud' ? MUD_CHARGE : 1);
+  }
+
+  /** Jump distance for the current charge (mud cuts it short). */
+  private chargeDist() {
+    return (MIN_DIST + Math.min(this.ch.holdT, MAX_HOLD) * SPEED) * (this.ch.on?.trap === 'mud' ? MUD_DIST : 1);
   }
 
   private jumpDir(from: Vec3) {
@@ -439,8 +586,17 @@ export class Game {
     const ch = this.ch;
     if (ch.mode !== 'charge' || !ch.on) return;
     this.sfx.chargeStop();
-    const t = Math.min(ch.holdT, MAX_HOLD);
-    const dist = t * SPEED;
+    if (ch.holdReal < MIN_HOLD) {
+      // an accidental tap: let go without jumping
+      ch.mode = 'idle';
+      ch.on.held = false;
+      ch.holdT = 0;
+      this.hideAim();
+      return;
+    }
+    const dist = this.chargeDist();
+    ch.teeterT = 0;
+    ch.qTilt.identity();
     const from = this.rig.root.position.clone();
     const dir = this.jumpDir(from);
     const T = clamp(0.4 + dist * 0.034, 0.42, 0.72);
@@ -453,6 +609,9 @@ export class Game {
     ch.on.held = false;
     ch.on.v += 1.5;
     this.jumps++;
+    ch.slide.set(0, 0, 0);
+    if (this.rabbitCool > 0) this.rabbitCool--;
+    if (this.rabbit.chasing && this.rabbit.jumpsLeft > 0) this.rabbit.jumpsLeft--;
     if (this.sk.aimJumps > 0) this.sk.aimJumps--;
     if (this.sk.slowJumps > 0) this.sk.slowJumps--;
     this.hideAim();
@@ -498,12 +657,14 @@ export class Game {
     const p = this.rig.root.position;
     const f = this.fl;
     if (f?.forced) return this.landOn(f.forced, f.forced === this.next);
-    if (contains(this.next, p.x, p.z, 0)) return this.landOn(this.next, true);
-    if (contains(this.cur, p.x, p.z, 0)) return this.landOn(this.cur, false);
+    // a little hidden grace past the visible edge makes "just made it" landings possible
+    if (contains(this.next, p.x, p.z, EDGE_GRACE)) return this.landOn(this.next, true);
+    if (!this.cur.gone && contains(this.cur, p.x, p.z, EDGE_GRACE)) return this.landOn(this.cur, false);
+    const solid = [this.next, this.cur].filter((q) => !q.gone);
 
     if (this.sk.rescue > 0 && f) {
       let best: { q: Platform; c: Vec3; d: number } | null = null;
-      for (const q of [this.next, this.cur]) {
+      for (const q of solid) {
         const c = closest(q, p.x, p.z);
         const d = Math.hypot(p.x - c.x, p.z - c.z);
         if (d < 0.65 && (!best || d < best.d)) best = { q, c, d };
@@ -512,7 +673,7 @@ export class Game {
     }
 
     let edge: { q: Platform; c: Vec3; d: number } | null = null;
-    for (const q of [this.next, this.cur]) {
+    for (const q of solid) {
       const c = closest(q, p.x, p.z);
       const d = Math.hypot(p.x - c.x, p.z - c.z);
       if (d < BODY_R && (!edge || d < edge.d)) edge = { q, c, d };
@@ -549,18 +710,35 @@ export class Game {
     const ch = this.ch;
     const fx = this.fx;
     const sfx = this.sfx;
+    const f = this.fl;
     ch.mode = 'idle';
     ch.on = plat;
     this.fl = null;
     this.rig.flip.quaternion.identity();
     const mush = plat.special === 'mushroom';
-    ch.sv = mush ? -11 : -7.5;
+    ch.sv = mush ? -11 : plat.trap === 'mud' ? -9 : -7.5;
     plat.v -= mush ? 6 : 2.4;
     ch.landBounce = mush;
-    fx.dust(plat, p, mush ? 16 : 12);
+    fx.dust(plat, p, mush ? 16 : 12, plat.trap === 'mud' ? '#7a4c2d' : plat.trap === 'ice' ? '#e3f6ff' : '#ffffff');
     sfx.noise(0.12, 0.35, 420);
     sfx.tone('sine', 150, 70, 0.14, 0.22);
     buzz(15);
+    this.trapLanding(plat, f);
+    if (isNext) this.landed++;
+    // near the edge: wobble on the brink before settling
+    const dx = p.x - plat.x;
+    const dz = p.z - plat.z;
+    const edgeD = plat.shape === 'box' ? Math.min(plat.hw - Math.abs(dx), plat.hd - Math.abs(dz)) : plat.rEff - Math.hypot(dx, dz);
+    if (edgeD < EDGE_WOBBLE && plat.trap !== 'ice') {
+      const n = plat.shape === 'box'
+        ? plat.hw - Math.abs(dx) < plat.hd - Math.abs(dz) ? new V3(Math.sign(dx), 0, 0) : new V3(0, 0, Math.sign(dz))
+        : new V3(dx, 0, dz).normalize();
+      ch.teeterT = TEETER_TIME;
+      ch.teeterN.copy(n);
+      fx.floatText('好险！', p.clone().add(new V3(0, 2, 0)), 'small');
+      sfx.tone('triangle', 520, 380, 0.18, 0.06);
+    }
+    if (this.rabbit.chasing && this.rabbit.jumpsLeft <= 0) this.escapeT = plat.special === 'energy' && !plat.used ? 1.8 : 0.45;
     if (!isNext) {
       this.emitHud();
       return;
@@ -570,7 +748,7 @@ export class Game {
     const at = new V3(p.x, topY(plat) + 1.5, p.z);
     if (off <= this.perfectRadius()) {
       this.combo++;
-      this.addScore(2 ** this.combo, at, 'perfect');
+      this.addScore(perfectPoints(this.combo), at, 'perfect');
       for (let k = 0; k < Math.min(this.combo, 4); k++) fx.ripple(plat, k * 0.12, 1.1 + k * 0.35, '#ffffff');
       const base = 523.25 * 2 ** ((Math.min(this.combo - 1, 10) / 12) * 2);
       sfx.tone('sine', base, 0, 0.35, 0.16);
@@ -635,6 +813,63 @@ export class Game {
     this.emitHud();
   }
 
+  private trapLanding(plat: Platform, f: Flight | null) {
+    const trap = plat.trap;
+    if (!trap) return;
+    const top = new V3(plat.x, topY(plat) + 2.3, plat.z);
+    if (!this.seenTraps.has(trap)) {
+      this.seenTraps.add(trap);
+      this.fx.floatText(TRAP_HINT[trap], top, 'small', 0.2);
+    }
+    if (trap === 'crumble' && plat.crumbleT === null) {
+      plat.crumbleT = 0;
+      this.sfx.noise(0.25, 0.2, 260);
+    } else if (trap === 'mud') {
+      this.sfx.noise(0.2, 0.3, 220);
+      this.sfx.tone('sine', 120, 60, 0.18, 0.18);
+    } else if (trap === 'ice' && f) {
+      // keep part of the flight's momentum and skid across the ice; the cap keeps the skid ≤ ~0.5,
+      // so a centre landing always holds but landing past the centre slides off the far edge
+      const hs = Math.hypot(f.v.x, f.v.z);
+      this.ch.slide.set(f.dir.x, 0, f.dir.z).multiplyScalar(Math.min(2.05, hs * 0.33));
+      this.sfx.noise(0.35, 0.12, 4000, 'highpass');
+    }
+  }
+
+  /** A crumble platform gives way. Whoever stands on it falls. */
+  private collapse(p: Platform) {
+    p.gone = true;
+    p.collapseT = 0;
+    p.held = false;
+    const top = new V3(p.x, topY(p), p.z);
+    for (let i = 0; i < 26; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = rand(0, half(p, p.dir));
+      this.fx.emit({
+        pos: new V3(p.x + Math.cos(a) * r, rand(0.2, H), p.z + Math.sin(a) * r),
+        vel: new V3(Math.cos(a) * rand(0.5, 2), rand(0.5, 2.5), Math.sin(a) * rand(0.5, 2)),
+        life: rand(0.5, 0.9), size: rand(0.08, 0.16), drag: 1, grav: 14, color: pick(['#b98a5e', '#d4a676', '#8f6440']),
+      });
+    }
+    this.sfx.noise(0.45, 0.5, 180);
+    this.sfx.tone('sine', 90, 40, 0.35, 0.25);
+    this.shake = 0.25;
+    const ch = this.ch;
+    if (ch.on === p && (ch.mode === 'idle' || ch.mode === 'charge') && this.state === 'play') {
+      this.sfx.chargeStop();
+      this.hideAim();
+      ch.on = null;
+      ch.mode = 'fall';
+      ch.vel.set(0, 0, 0);
+      const n = new V3(rand(-1, 1), 0, rand(-1, 1)).normalize();
+      ch.axis.crossVectors(UP, n).normalize();
+      ch.fallN.copy(n);
+      ch.th = 0;
+      ch.om = 2.5;
+      this.fx.floatText('站台塌了！', top.clone().add(new V3(0, 1.8, 0)), 'small');
+    }
+  }
+
   private startTopple(q: Platform, c: Vec3) {
     const p = this.rig.root.position;
     const ch = this.ch;
@@ -682,6 +917,10 @@ export class Game {
     const ch = this.ch;
     const R = this.rig.root.position;
     for (const p of this.plats) {
+      if (p.crumbleT !== null && !p.gone && this.state === 'play') {
+        p.crumbleT += h;
+        if (p.crumbleT >= CRUMBLE_TIME) this.collapse(p);
+      }
       if (p.dropping) {
         p.dropV -= 60 * h;
         p.dropY = p.group.position.y + p.dropV * h;
@@ -702,6 +941,7 @@ export class Game {
 
     if (ch.mode === 'charge' && ch.on) {
       ch.holdT += h * this.chargeRate();
+      ch.holdReal += h;
       const k = Math.min(ch.holdT / MAX_HOLD, 1);
       const e = 1 - (1 - k) ** 2.2;
       const ps = ch.on.s;
@@ -720,7 +960,31 @@ export class Game {
 
     if ((ch.mode === 'idle' || ch.mode === 'charge') && ch.on) {
       const p = ch.on;
-      R.y = topY(p);
+      R.y = topY(p) - (p.trap === 'mud' ? 0.09 : 0); // feet sink into the mud
+      if (ch.teeterT > 0) {
+        ch.teeterT = Math.max(0, ch.teeterT - h);
+        const k = 1 - ch.teeterT / TEETER_TIME;
+        const ang = 0.34 * Math.sin(k * Math.PI * 3) * (1 - k);
+        ch.qTilt.setFromAxisAngle(new V3().crossVectors(UP, ch.teeterN).normalize(), ang);
+        if (ch.teeterT === 0) ch.qTilt.identity();
+      }
+      if (ch.slide.lengthSq() > 1e-6) {
+        const sp = ch.slide.length();
+        R.x += ch.slide.x * h;
+        R.z += ch.slide.z * h;
+        ch.slide.setLength(Math.max(0, sp - 4.2 * h));
+        if (!contains(p, R.x, R.z, 0)) {
+          // skidded off the edge
+          ch.slide.set(0, 0, 0);
+          this.sfx.chargeStop();
+          this.hideAim();
+          p.held = false;
+          ch.on = null;
+          this.sfx.tone('sawtooth', 420, 90, 0.55, 0.07);
+          this.startTopple(p, closest(p, R.x, R.z));
+          return;
+        }
+      }
       if (ch.mode === 'idle') {
         let d = ch.faceT - ch.faceY;
         d = Math.atan2(Math.sin(d), Math.cos(d));
@@ -761,7 +1025,7 @@ export class Game {
       const nx = R.x + ch.vel.x * h;
       const nz = R.z + ch.vel.z * h;
       let blocked = false;
-      for (const q of this.plats) if (R.y < topY(q) - 0.02 && contains(q, nx, nz, BODY_R * 0.7)) blocked = true;
+      for (const q of this.plats) if (!q.gone && R.y < topY(q) - 0.02 && contains(q, nx, nz, BODY_R * 0.7)) blocked = true;
       if (blocked) {
         ch.vel.x = 0;
         ch.vel.z = 0;
@@ -811,12 +1075,12 @@ export class Game {
   /** Volt: draw the predicted arc and landing point while charging. */
   private updateAim() {
     const ch = this.ch;
-    if (ch.mode !== 'charge' || this.sk.aimJumps <= 0) {
+    if (ch.mode !== 'charge' || (this.sk.aimJumps <= 0 && this.buff?.id !== 'aim')) {
       this.hideAim();
       return;
     }
     const from = this.rig.root.position;
-    const dist = Math.min(ch.holdT, MAX_HOLD) * SPEED;
+    const dist = this.chargeDist();
     const dir = this.jumpDir(from);
     const T = clamp(0.4 + dist * 0.034, 0.42, 0.72);
     const vy = (H - from.y + 0.5 * G * T * T) / T;
@@ -907,6 +1171,66 @@ export class Game {
     }
     this.updateAim();
 
+    // platforms squash with their spring (bulging a little, like the character), crumble shakes, then collapses
+    let crumbleOn: Platform | null = null;
+    for (const p of this.plats) {
+      const ps = clamp(p.s, 0.5, 1.5);
+      const bulge = 1 + (1 / Math.sqrt(ps) - 1) * 0.6;
+      if (p.gone) {
+        p.collapseT += dt;
+        const k = Math.min(1, p.collapseT / 0.4);
+        p.body.scale.set(bulge * (1 + 0.15 * k), Math.max(0.001, ps * (1 - k)), bulge * (1 + 0.15 * k));
+        if (k >= 1) p.group.visible = false;
+        continue;
+      }
+      p.body.scale.set(bulge, ps, bulge);
+      if (p.crumbleT !== null) {
+        const k = p.crumbleT / CRUMBLE_TIME;
+        const a = 0.012 + 0.05 * k * k;
+        p.body.position.set(rand(-a, a), 0, rand(-a, a));
+        if (Math.random() < dt * (4 + 20 * k)) {
+          this.fx.emit({
+            pos: new V3(p.x + rand(-0.6, 0.6), rand(0.2, 0.9), p.z + rand(-0.6, 0.6)),
+            vel: new V3(rand(-0.4, 0.4), rand(0, 0.6), rand(-0.4, 0.4)), life: 0.6, size: rand(0.04, 0.08), grav: 8, color: '#a77b52',
+          });
+        }
+        if (ch.on === p) crumbleOn = p;
+      }
+      if (p.trap === 'mud' && p.emblem) {
+        p.emblem.children.forEach((b, i) => b.scale.setScalar(0.7 + 0.35 * Math.max(0, Math.sin(this.time * 2.2 + i * 1.9))));
+      }
+    }
+    if (crumbleOn && crumbleOn.crumbleT !== null && this.state === 'play') {
+      const left = Math.max(0, CRUMBLE_TIME - crumbleOn.crumbleT);
+      this.crumbleTag.set(left.toFixed(1));
+      this.crumbleTag.place(new V3(crumbleOn.x, topY(crumbleOn) + 1.75, crumbleOn.z), this.camera, 1, 1 + 0.12 * Math.max(0, Math.sin(this.time * 14)) * (1 - left / CRUMBLE_TIME));
+    } else this.crumbleTag.hide();
+
+    // ice skid sparkles
+    if (ch.slide.lengthSq() > 0.05 && ch.on && Math.random() < dt * 40) {
+      this.fx.emit({ pos: new V3(R.x, topY(ch.on) + 0.05, R.z), vel: new V3(rand(-0.6, 0.6), rand(0.3, 1), rand(-0.6, 0.6)), life: 0.4, size: 0.05, drag: 3, grav: 4, color: '#e3f6ff' });
+    }
+
+    // rabbit chase and the timed skill it rewards
+    if (this.state === 'play') {
+      this.rabbit.update(dt, this.time, this.camera, R);
+      if (this.escapeT >= 0 && this.rabbit.chasing && ch.mode === 'idle') {
+        this.escapeT -= dt;
+        if (this.escapeT < 0) this.escapeRabbit();
+      }
+      if (this.buff) {
+        this.buff.t -= dt;
+        if (this.buff.t <= 0) {
+          this.buff = null;
+          this.fx.floatText('限时技能结束', R.clone().add(new V3(0, 2.2, 0)), 'small');
+          this.emitHud();
+        } else if (Math.ceil(this.buff.t) !== this.buffShown) {
+          this.buffShown = Math.ceil(this.buff.t);
+          this.emitHud();
+        }
+      }
+    }
+
     // special platform idle animation
     for (const p of this.plats) {
       if (p.special === 'star' && p.emblem && !p.used) p.emblem.rotation.y += dt * 1.4;
@@ -938,11 +1262,20 @@ export class Game {
     // camera follows the midpoint between the two platforms
     const tx = (this.cur.x + this.next.x) / 2;
     const tz = (this.cur.z + this.next.z) / 2;
-    const f = 1 - Math.exp(-3 * dt);
+    const f = 1 - Math.exp(-5 * dt); // settles in roughly 0.4 s
     this.focus.x += (tx - this.focus.x) * f;
     this.focus.z += (tz - this.focus.z) * f;
     this.shake *= Math.exp(-6 * dt);
     this.look.set(this.focus.x + rand(-this.shake, this.shake) * 0.5, 1.3, this.focus.z + rand(-this.shake, this.shake) * 0.5);
+    // zoom out a little when a long gap would push a platform off the side of a narrow screen
+    const sep = Math.abs(this.next.x - this.cur.x + (this.next.z - this.cur.z)) / Math.SQRT2; // spread along screen-right (1,0,1)/√2
+    const needHalf = sep / 2 + 1.5;
+    const zt = Math.min(1, this.camera.right / needHalf);
+    this.zoom += (zt - this.zoom) * f;
+    if (Math.abs(this.camera.zoom - this.zoom) > 1e-4) {
+      this.camera.zoom = this.zoom;
+      this.camera.updateProjectionMatrix();
+    }
     this.camera.position.copy(this.look).add(CAM_OFF);
     this.camera.lookAt(this.look);
     this.sun.position.copy(this.look).add(SUN_OFF);
@@ -953,6 +1286,11 @@ export class Game {
     this.scenery.update(dt, this.time, this.focus, this.cur, this.next);
 
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Debug: start a rabbit chase on the current next platform. */
+  debugRabbit() {
+    if (this.state === 'play' && this.rabbit.phase === 'off') this.startChase(this.next, this.next.dir);
   }
 
   /** Debug: jump the score (and scenery) to a value. */
@@ -968,6 +1306,8 @@ export class Game {
       mode: this.ch.mode, score: this.score, combo: this.combo, luck: this.luck, sk: { ...this.sk },
       pos: this.rig.root.position.toArray().map((v) => +v.toFixed(2)),
       next: [this.next.x, this.next.z], nextSp: this.next.special, half: [half(this.cur, this.next.dir), half(this.next, this.next.dir)],
+      curTrap: this.cur.trap, nextTrap: this.next.trap, rabbit: { phase: this.rabbit.phase, left: this.rabbit.jumpsLeft, need: this.rabbit.need },
+      buff: this.buff, zoom: +this.zoom.toFixed(3),
     };
   }
 }

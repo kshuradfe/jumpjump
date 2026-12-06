@@ -1,13 +1,25 @@
 import * as THREE from 'three';
 import { H } from './constants';
-import { clamp, lerp, pick, rand } from './util';
+import { clamp, pick, rand } from './util';
 
 export type SpecialKind = 'coin' | 'mushroom' | 'star' | 'energy';
 export type Special = SpecialKind | null;
 export const SPECIALS: SpecialKind[] = ['coin', 'mushroom', 'star', 'energy'];
+/** Trap platforms: crumble falls away 3 s after you land, mud slows the charge and shortens the jump, ice makes you slide. */
+export type Trap = 'crumble' | 'mud' | 'ice';
+export const TRAPS: Trap[] = ['crumble', 'mud', 'ice'];
+export const CRUMBLE_TIME = 3;
+export const MUD_DIST = 0.75;
+export const MUD_CHARGE = 0.6;
 
 export interface Platform {
   special: Special;
+  trap: Trap | null;
+  /** seconds since the player first landed on a crumble platform (null = not triggered) */
+  crumbleT: number | null;
+  /** collapsed crumble platform: no longer solid */
+  gone: boolean;
+  collapseT: number;
   /** vertical scale (1 = rest); squashed while charging, sprung afterwards */
   s: number;
   v: number;
@@ -86,7 +98,7 @@ function basePlat(special: Special): Platform {
   const body = new THREE.Group();
   group.add(body);
   return {
-    special, s: 1, v: 0, K: 520, C: 12, dropY: 0, dropV: 0, dropping: false, held: false, used: false,
+    special, trap: null, crumbleT: null, gone: false, collapseT: 0, s: 1, v: 0, K: 520, C: 12, dropY: 0, dropV: 0, dropping: false, held: false, used: false,
     x: 0, z: 0, energyT: 0, shape: 'box', hw: 1, hd: 1, r: 1, rEff: 1, group, body, emblem: null, glow: null, flyT: null,
     dir: new THREE.Vector3(1, 0, 0),
   };
@@ -94,11 +106,84 @@ function basePlat(special: Special): Platform {
 
 const cyl = (r: number, seg: number) => (i: number, h: number) => new THREE.CylinderGeometry(r - i, r - i, h, seg);
 
-/** lv: difficulty 0..1 — higher means smaller platforms. */
-export function makePlat(scene: THREE.Scene, special: Special, lv: number): Platform {
+function flatDisc(B: THREE.Object3D, r: number, seg: number, c: string, y = H + 0.006) {
+  const g = new THREE.CylinderGeometry(r, r, 0.012, seg);
+  g.translate(0, y, 0);
+  const m = new THREE.Mesh(g, mat(c));
+  m.receiveShadow = true;
+  B.add(m);
+  return m;
+}
+
+function makeTrap(p: Platform, trap: Trap) {
+  const B = p.body;
+  p.trap = trap;
+  if (trap === 'crumble') {
+    // cracked sandstone block
+    p.shape = 'box';
+    const w = rand(1.3, 1.6);
+    p.hw = p.hd = w / 2;
+    stack(B, (i, h) => new THREE.BoxGeometry(w - i, h, w - i), [{ h: 0.45, c: '#b98a5e' }, { h: 0.12, c: '#8f6440', i: 0.05 }, { h: 0.43, c: '#d4a676' }]);
+    const crack = mat('#6e4a2c');
+    for (let k = 0; k < 4; k++) {
+      let x = rand(-0.15, 0.15) * w;
+      let z = rand(-0.15, 0.15) * w;
+      let a = rand(0, Math.PI * 2);
+      for (let s = 0; s < 3; s++) {
+        const len = rand(0.16, 0.3) * w;
+        const nx = clamp(x + Math.cos(a) * len, -w / 2 + 0.05, w / 2 - 0.05);
+        const nz = clamp(z + Math.sin(a) * len, -w / 2 + 0.05, w / 2 - 0.05);
+        const seg = new THREE.Mesh(new THREE.BoxGeometry(Math.hypot(nx - x, nz - z), 0.012, 0.035), crack);
+        seg.position.set((x + nx) / 2, H + 0.006, (z + nz) / 2);
+        seg.rotation.y = -Math.atan2(nz - z, nx - x);
+        B.add(seg);
+        x = nx;
+        z = nz;
+        a += rand(-0.9, 0.9);
+      }
+    }
+  } else if (trap === 'mud') {
+    // squat pot of glossy mud with bubbles
+    p.shape = 'cyl';
+    p.r = rand(0.92, 1.08);
+    stack(B, cyl(p.r, 40), [{ h: 0.62, c: '#8a5a3c' }, { h: 0.1, c: '#6d4329', i: 0.04 }, { h: 0.28, c: '#9a6646' }]);
+    flatDisc(B, p.r - 0.1, 40, '#5b3820');
+    const bub = new THREE.Group();
+    for (let k = 0; k < 5; k++) {
+      const a = rand(0, Math.PI * 2);
+      const rr = rand(0.25, p.r - 0.3);
+      const b = new THREE.Mesh(new THREE.SphereGeometry(rand(0.05, 0.09), 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), mat('#7a4c2d'));
+      b.position.set(Math.cos(a) * rr, H, Math.sin(a) * rr);
+      bub.add(b);
+    }
+    B.add(bub);
+    p.emblem = bub;
+  } else {
+    // pale ice slab with a frosty top
+    p.shape = 'hex';
+    p.r = rand(0.92, 1.05) * 1.12;
+    stack(B, cyl(p.r, 6), [{ h: 0.55, c: '#8ccbec' }, { h: 0.12, c: '#d8f1ff', i: 0.05 }, { h: 0.33, c: '#a8dcf5' }]);
+    flatDisc(B, p.r * 0.72, 6, '#eef9ff');
+    const glint = mat('#ffffff');
+    for (let k = 0; k < 3; k++) {
+      const s = new THREE.Mesh(new THREE.BoxGeometry(rand(0.25, 0.45), 0.014, 0.04), glint);
+      s.position.set(rand(-0.35, 0.35), H + 0.014, rand(-0.35, 0.35));
+      s.rotation.y = Math.PI / 4;
+      B.add(s);
+    }
+  }
+}
+
+/**
+ * size: platform width for ordinary platforms (the planner picks it); specials and traps keep their own sizes.
+ * Looks (shape, palette, stripes) are chosen separately from size.
+ */
+export function makePlat(scene: THREE.Scene, special: Special, size: number, trap: Trap | null = null): Platform {
   const p = basePlat(special);
   const B = p.body;
-  if (special === 'coin') {
+  if (trap) {
+    makeTrap(p, trap);
+  } else if (special === 'coin') {
     p.shape = 'cyl';
     p.r = 0.95;
     stack(B, cyl(p.r, 40), [
@@ -176,16 +261,15 @@ export function makePlat(scene: THREE.Scene, special: Special, lv: number): Plat
     const layers = STYLES[pick(['solid', 'stripe', 'cap', 'cap', 'band'])](pal);
     p.shape = shape;
     if (shape === 'box') {
-      const lo = lerp(1.7, 1.1, lv);
-      const hi = lerp(2.6, 1.8, lv);
-      const w = rand(lo, hi);
-      const d = Math.random() < 0.7 ? w : rand(lo, hi);
+      const w = size;
+      const d = Math.random() < 0.7 ? w : clamp(w * rand(0.85, 1.15), 0.55, 2.05);
       p.hw = w / 2;
       p.hd = d / 2;
       stack(B, (i, h) => new THREE.BoxGeometry(w - i, h, d - i), layers);
     } else {
-      p.r = rand(lerp(0.85, 0.6, lv), lerp(1.3, 0.92, lv)) * (shape === 'hex' ? 1.12 : 1);
-      stack(B, cyl(p.r, shape === 'hex' ? 6 : 44), layers);
+      // hex: corner radius chosen so its inscribed width matches `size`
+      p.r = (size / 2) * (shape === 'hex' ? 1.12 : 1);
+      stack(B, cyl(p.r, shape === 'hex' ? 6 : size < 1 ? 32 : 44), layers);
     }
   }
   p.rEff = p.shape === 'hex' ? p.r * 0.88 : p.r;

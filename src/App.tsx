@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Game, type HudState } from './game/Game';
 import { getCharacter } from './game/characters';
-import type { Special } from './game/platforms';
+import type { Special, Trap } from './game/platforms';
 import { loadProgress, saveProgress, type Progress } from './store/progress';
 import { Hud } from './components/Hud';
 import { Shop } from './components/Shop';
@@ -27,7 +27,7 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>('menu');
   const [shopOpen, setShopOpen] = useState(false);
   const [progress, setProgress] = useState<Progress>(loadProgress);
-  const [hud, setHud] = useState<HudState>({ score: 0, combo: 0, luck: 0, jumps: 0, skill: null, biome: '森林' });
+  const [hud, setHud] = useState<HudState>({ score: 0, combo: 0, luck: 0, jumps: 0, skill: null, biome: '森林', buff: null, mult: 1 });
   const [result, setResult] = useState<Result | null>(null);
   const progRef = useRef(progress);
   progRef.current = progress;
@@ -57,6 +57,8 @@ export default function App() {
         __bank: (n: number) => setProgress((p) => ({ ...p, bank: p.bank + n })),
         __sp: (s: Special) => (g.forceSpecial = s),
         __score: (n: number) => g.debugSetScore(n),
+        __trap: (t: Trap | null) => (g.forceTrap = t),
+        __rabbit: () => g.debugRabbit(),
       });
     }
     return () => {

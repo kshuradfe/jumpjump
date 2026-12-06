@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import type { HudState } from '../game/Game';
+import { perfectPoints, type HudState } from '../game/Game';
 
 /** In-game overlay: score, combo/luck badges, the character's skill, the first-jump tip and the biome banner. */
 export function Hud({ hud, onSkill }: { hud: HudState; onSkill: () => void }) {
@@ -20,8 +20,13 @@ export function Hud({ hud, onSkill }: { hud: HudState; onSkill: () => void }) {
     <>
       <div className="hud">
         <div className="score" key={hud.score}>{hud.score}</div>
-        {hud.combo > 0 && <div className="badge combo">完美连击 ×{hud.combo} · 下次完美 +{2 ** (hud.combo + 1)}</div>}
+        {hud.combo > 0 && <div className="badge combo">完美连击 ×{hud.combo} · 下次完美 +{perfectPoints(hud.combo + 1) * hud.mult}</div>}
         {hud.luck > 0 && <div className="badge luck">幸运星：还剩 {hud.luck} 跳 · 中心判定 ×2</div>}
+        {hud.buff && (
+          <div className="badge buff" style={{ '--c': hud.buff.color } as CSSProperties}>
+            限时技能 {hud.buff.name} · {hud.buff.left}s
+          </div>
+        )}
       </div>
       {banner && (
         <div className="biome-banner" key={banner.key}>
