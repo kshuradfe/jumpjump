@@ -1,0 +1,124 @@
+/* VOICE: playful, tactile, toy-like — a desk toy you squeeze.
+   IDEA: stacked toy blocks on a soft studio table; a jelly bean that you press like a spring.
+   PICTURE: the 3D scene fills the screen; UI floats on top, never boxes it in.
+   COLOUR and TYPE: soft studio gradient that drifts in hue as you score; ink #3a3e4c; ZCOOL KuaiLe titles, Fredoka numbers.
+   LAYOUT: score top-left, skill bottom-right, menus centred in one calm column. */
+:root { --ink: #3a3e4c; --cn: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; --num: Fredoka, system-ui, sans-serif }
+* { box-sizing: border-box; min-width: 0 }
+html, body, #root { margin: 0; height: 100%; overflow: hidden }
+body {
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+  font-family: var(--cn); color: var(--ink); background: #d8dbe3;
+}
+button { font-family: inherit }
+
+.stage { position: fixed; inset: 0; background: linear-gradient(#e9ebf1, #c4c8d2) }
+.stage canvas { display: block; width: 100%; height: 100% }
+
+/* ---------- HUD ---------- */
+.hud { position: fixed; left: max(22px, env(safe-area-inset-left)); top: max(22px, env(safe-area-inset-top)); pointer-events: none; z-index: 2 }
+.score { font: 700 54px/1 var(--num); color: var(--ink); transform-origin: left center; animation: pop .35s cubic-bezier(.2, 1.8, .4, 1) }
+@keyframes pop { 0% { transform: scale(1.35) } 100% { transform: scale(1) } }
+.badge { margin-top: 8px; padding: 5px 11px; border-radius: 99px; font-size: 13px; font-weight: 700; width: max-content; max-width: 70vw; background: rgba(255, 255, 255, .72); box-shadow: 0 2px 8px rgba(40, 44, 60, .12) }
+.badge.combo { color: #d9480f }
+.badge.luck { color: #6741d9 }
+.tip { position: fixed; left: 0; right: 0; bottom: max(15vh, 112px); text-align: center; font-size: 15px; font-weight: 600; color: rgba(58, 62, 76, .75); pointer-events: none; z-index: 2; transition: opacity .4s }
+
+.skill {
+  position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: max(18px, env(safe-area-inset-bottom)); z-index: 3;
+  display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; max-width: min(78vw, 340px);
+  background: rgba(255, 255, 255, .8); border-radius: 18px; box-shadow: 0 4px 14px rgba(40, 44, 60, .14);
+  border-left: 5px solid var(--c); pointer-events: none;
+}
+.sk-text { font-size: 13px; line-height: 1.35 }
+.sk-text b { font-size: 14px }
+.sk-kind { margin-left: 6px; font-size: 11px; font-weight: 700; color: #6b7080 }
+.sk-status { color: #555a68 }
+.sk-btn {
+  pointer-events: auto; flex: none; width: 56px; height: 56px; border-radius: 50%; border: 0; cursor: pointer;
+  background: var(--ink); color: #fff; font-weight: 700; font-size: 15px; box-shadow: 0 4px 0 rgba(0, 0, 0, .25); transition: transform .1s;
+}
+.sk-btn:active { transform: translateY(3px); box-shadow: 0 1px 0 rgba(0, 0, 0, .25) }
+.sk-btn:disabled { background: #b9bcc6; box-shadow: none; cursor: default }
+.sk-btn:focus-visible { outline: 3px solid #2f6bff; outline-offset: 3px }
+
+/* ---------- floating text ---------- */
+.fx { position: fixed; inset: 0; pointer-events: none; z-index: 4; overflow: hidden }
+.ft { position: absolute; left: 0; top: 0; font: 700 30px/1 var(--num); color: #fff; text-shadow: 0 2px 0 rgba(0, 0, 0, .18), 0 0 12px rgba(0, 0, 0, .15); white-space: nowrap; will-change: transform, opacity }
+.ft.perfect { color: #ffd43b; font-size: 38px }
+.ft.small { font: 700 16px/1.2 var(--cn); background: rgba(40, 44, 60, .55); padding: 4px 10px; border-radius: 99px }
+
+/* ---------- panels ---------- */
+.panel { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; padding: max(9vh, 40px) 20px max(4vh, 20px); transition: opacity .35s }
+.panel.hide { opacity: 0; pointer-events: none }
+.menu { justify-content: space-between; background: linear-gradient(rgba(70, 74, 90, .35), rgba(70, 74, 90, 0) 40%, rgba(70, 74, 90, 0) 55%, rgba(70, 74, 90, .45)) }
+.title-block { text-align: center }
+h1 { margin: 0; font: 400 clamp(58px, 17vw, 84px)/1 "ZCOOL KuaiLe", var(--cn); color: #fff; letter-spacing: .04em; text-shadow: 0 4px 0 rgba(40, 44, 60, .25) }
+.sub { margin-top: 12px; color: #fff; font-size: 15px; font-weight: 600; text-shadow: 0 1px 4px rgba(0, 0, 0, .25) }
+.bottom { display: flex; flex-direction: column; align-items: center; gap: 14px; width: 100%; max-width: 380px }
+.legend { width: 100%; background: rgba(255, 255, 255, .86); border-radius: 18px; padding: 12px 14px; box-shadow: 0 8px 24px rgba(30, 34, 50, .18); display: grid; gap: 7px }
+.legend b { font-size: 13px; color: #6b7080; font-weight: 600 }
+.row { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; align-items: center; font-size: 14px; line-height: 1.3 }
+.row i { width: 24px; height: 24px; border-radius: 7px; display: block; box-shadow: inset 0 -6px 0 rgba(0, 0, 0, .18) }
+.row strong { margin-right: 6px }
+.meta { color: #fff; font-size: 14px; font-weight: 600; text-shadow: 0 1px 4px rgba(0, 0, 0, .3) }
+
+.btn-row { display: flex; gap: 12px; width: 100%; justify-content: center }
+.btn {
+  appearance: none; border: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 10px;
+  height: 58px; padding: 0 22px; border-radius: 99px; background: #fff; color: #22252f; font-weight: 700; font-size: 18px;
+  box-shadow: 0 8px 22px rgba(30, 34, 50, .25); transition: transform .12s;
+}
+.btn:active { transform: scale(.95) }
+.btn:focus-visible { outline: 3px solid #2f6bff; outline-offset: 3px }
+.btn.play { flex: 1.2 }
+.btn.play::before { content: ""; border-style: solid; border-width: 9px 0 9px 15px; border-color: transparent transparent transparent #20c46b }
+.btn.char { flex: 1; font-size: 16px; padding: 0 16px }
+.btn.char i { flex: none; width: 22px; height: 22px; border-radius: 50% }
+.btn.char span { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.15 }
+.btn.char small { font-size: 11px; color: #6b7080; font-weight: 600 }
+.btn.wide { width: 100%; margin-top: 12px }
+.btn.gold { background: #ffd43b }
+.btn.ghost, .btn:disabled { background: #eceef2; color: #6b7080; box-shadow: none; cursor: default }
+
+.over { justify-content: center; gap: 8px; background: rgba(34, 37, 48, .62) }
+.over .lbl { color: rgba(255, 255, 255, .8); font-size: 16px; font-weight: 600 }
+.over .big { color: #fff; font: 700 clamp(84px, 26vw, 120px)/1 var(--num) }
+.over .rec { color: #ffd43b; font-weight: 700; font-size: 16px; min-height: 22px }
+.over .earn { color: #ffd43b; font-weight: 700; font-size: 15px; background: rgba(255, 255, 255, .12); padding: 6px 14px; border-radius: 99px }
+.over .btn-row { margin-top: 24px; max-width: 380px }
+.link { margin-top: 8px; background: none; border: 0; color: rgba(255, 255, 255, .8); font-size: 15px; font-weight: 600; padding: 12px; cursor: pointer }
+
+/* ---------- character shop ---------- */
+.shop { position: fixed; inset: 0; z-index: 6; display: flex; justify-content: center; align-items: center; padding: 14px; background: rgba(34, 37, 48, .55); overflow-y: auto; touch-action: pan-y }
+.shop-card { width: 100%; max-width: 420px; max-height: 100%; overflow-y: auto; background: #fff; border-radius: 24px; padding: 14px 16px 18px; box-shadow: 0 20px 50px rgba(20, 22, 34, .35) }
+.shop-head { display: flex; justify-content: space-between; align-items: center }
+.back { border: 0; background: #eceef2; border-radius: 99px; padding: 10px 16px; font-size: 15px; font-weight: 700; color: var(--ink); cursor: pointer; min-height: 44px }
+.bank { font-size: 14px; color: #6b7080 }
+.bank b { font: 700 22px var(--num); color: #e8590c; margin-left: 4px }
+.hero { position: relative; margin-top: 10px; border-radius: 18px; background: linear-gradient(160deg, color-mix(in srgb, var(--a) 22%, #fff), #eef0f4); overflow: hidden }
+.preview { height: clamp(170px, 30vh, 230px) }
+.preview canvas { display: block }
+.hero-info { position: absolute; left: 14px; top: 12px; pointer-events: none }
+.hero-name { font: 400 30px/1.1 "ZCOOL KuaiLe", var(--cn) }
+.hero-intro { font-size: 13px; color: #555a68; max-width: 13em }
+.skill-box { margin-top: 12px; padding: 12px 14px; border-radius: 16px; background: #f5f6f9 }
+.skill-title { display: flex; align-items: center; gap: 8px; font-size: 16px }
+.tag { font-size: 12px; font-weight: 700; color: #22252f; padding: 2px 9px; border-radius: 99px }
+.skill-box p { margin: 6px 0 0; font-size: 14px; line-height: 1.5; color: #4a4f5c }
+.roster { margin-top: 14px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px }
+.pick { border: 2px solid transparent; background: #f5f6f9; border-radius: 14px; padding: 9px 4px 7px; display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer; min-height: 44px }
+.pick.on { border-color: var(--ink); background: #fff }
+.pick i { width: 30px; height: 30px; border-radius: 50%; display: block; margin-bottom: 4px }
+.pick-name { font-size: 14px; font-weight: 700; color: var(--ink) }
+.pick-sub { font-size: 11px; color: #6b7080 }
+.pick:focus-visible, .back:focus-visible { outline: 3px solid #2f6bff; outline-offset: 2px }
+
+@media (max-width: 360px) {
+  .btn { font-size: 16px; padding: 0 14px }
+  .roster { gap: 6px }
+}
+@media (prefers-reduced-motion: reduce) {
+  .score { animation: none }
+  .panel { transition: none }
+}
