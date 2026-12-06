@@ -8,8 +8,8 @@ import { clamp, lerp, rand } from './util';
 interface Tier {
   /** last successful-jump count this tier covers */
   upTo: number;
-  /** centre-to-centre distance range */
-  dist: readonly [number, number];
+  /** empty space between the two platforms' facing edges (not centre distance, so big platforms never crowd together) */
+  gap: readonly [number, number];
   /** platform width range */
   size: readonly [number, number];
   /** chance of a trap platform */
@@ -17,13 +17,13 @@ interface Tier {
 }
 
 export const TIERS: readonly Tier[] = [
-  { upTo: 5, dist: [2.0, 2.85], size: [1.42, 2.0], trap: 0 }, // tutorial
-  { upTo: 15, dist: [2.0, 4.0], size: [1.14, 2.0], trap: 0 }, // easy
-  { upTo: 30, dist: [2.0, 5.0], size: [1.0, 1.85], trap: 0.08 }, // normal
-  { upTo: 60, dist: [2.0, 6.0], size: [0.85, 1.7], trap: 0.12 }, // medium
-  { upTo: 100, dist: [2.0, 6.8], size: [0.71, 1.7], trap: 0.16 }, // hard
-  { upTo: 200, dist: [2.0, 7.4], size: [0.57, 1.56], trap: 0.2 }, // very hard
-  { upTo: Infinity, dist: [2.0, 7.4], size: [0.57, 1.56], trap: 0.22 }, // limit: stops growing here
+  { upTo: 5, gap: [1.3, 2.3], size: [1.42, 2.0], trap: 0 }, // tutorial
+  { upTo: 15, gap: [1.5, 3.0], size: [1.14, 2.0], trap: 0 }, // easy
+  { upTo: 30, gap: [1.6, 3.6], size: [1.0, 1.85], trap: 0.08 }, // normal
+  { upTo: 60, gap: [1.7, 4.2], size: [0.85, 1.7], trap: 0.12 }, // medium
+  { upTo: 100, gap: [1.8, 4.7], size: [0.71, 1.7], trap: 0.16 }, // hard
+  { upTo: 200, gap: [1.9, 5.1], size: [0.57, 1.56], trap: 0.2 }, // very hard
+  { upTo: Infinity, gap: [1.9, 5.3], size: [0.57, 1.56], trap: 0.22 }, // limit: stops growing here
 ];
 
 /** width, weight — big and close platforms keep turning up late in the run, so difficulty rises and falls */
@@ -45,9 +45,10 @@ export interface Plan {
   /** true = along +x, false = along -z */
   alongX: boolean;
   size: number;
-  dist: number;
+  /** edge-to-edge gap */
+  gap: number;
   trapChance: number;
-  /** distance from which a jump counts as far */
+  /** gap from which a jump counts as far */
   farFrom: number;
   recovery: boolean;
 }
@@ -83,12 +84,12 @@ export class Planner {
     size = clamp(size * rand(0.95, 1.05), t.size[0], t.size[1]);
     if (this.tinyRun >= 2 || recovery) size = Math.max(size, Math.min(1.42, t.size[1]));
 
-    const [lo, hi] = t.dist;
-    const farFrom = hi >= 4 ? lerp(lo, hi, 0.75) : Infinity;
-    let dist = rand(lo, hi);
-    if (this.farRun >= 3 || recovery) dist = rand(lo, lerp(lo, hi, 0.5));
+    const [lo, hi] = t.gap;
+    const farFrom = hi >= 3.5 ? lerp(lo, hi, 0.75) : Infinity;
+    let gap = rand(lo, hi);
+    if (this.farRun >= 3 || recovery) gap = rand(lo, lerp(lo, hi, 0.5));
 
-    return { alongX, size, dist, trapChance: recovery ? 0 : t.trap, farFrom, recovery };
+    return { alongX, size, gap, trapChance: recovery ? 0 : t.trap, farFrom, recovery };
   }
 
   /** Record what was actually built, for the streak limits. */

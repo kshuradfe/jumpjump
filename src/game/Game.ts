@@ -423,11 +423,11 @@ export class Game {
     // mud shortens the jump, so the next platform must stay within the reduced reach
     const maxD = this.cur.trap === 'mud' ? MAX_REACH * MUD_DIST * 0.88 : MAX_GAP_D;
     const minD = near + MIN_EDGE_GAP;
-    const d = clamp(plan.dist, minD, Math.max(minD, maxD));
+    const d = clamp(near + plan.gap, minD, Math.max(minD, maxD));
     p.x = this.cur.x + dir.x * d;
     p.z = this.cur.z + dir.z * d;
     const width = p.shape === 'box' ? Math.min(p.hw, p.hd) * 2 : p.rEff * 2;
-    this.planner.note(plan.alongX, !sp && !trap && width < TINY_W, d >= plan.farFrom, !!trap);
+    this.planner.note(plan.alongX, !sp && !trap && width < TINY_W, d - near >= plan.farFrom, !!trap);
     p.group.position.set(p.x, 7, p.z);
     p.dropping = true;
     p.dropV = 0;
