@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Game, type HudState } from './game/Game';
-import { getCharacter, type SkillId } from './game/characters';
+import { getCharacter } from './game/characters';
 import type { Special } from './game/platforms';
 import { loadProgress, saveProgress, type Progress } from './store/progress';
 import { Hud } from './components/Hud';
@@ -27,7 +27,7 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>('menu');
   const [shopOpen, setShopOpen] = useState(false);
   const [progress, setProgress] = useState<Progress>(loadProgress);
-  const [hud, setHud] = useState<HudState>({ score: 0, combo: 0, luck: 0, jumps: 0, skill: null });
+  const [hud, setHud] = useState<HudState>({ score: 0, combo: 0, luck: 0, jumps: 0, skill: null, biome: '森林' });
   const [result, setResult] = useState<Result | null>(null);
   const progRef = useRef(progress);
   progRef.current = progress;
@@ -56,6 +56,7 @@ export default function App() {
         __g: g,
         __bank: (n: number) => setProgress((p) => ({ ...p, bank: p.bank + n })),
         __sp: (s: Special) => (g.forceSpecial = s),
+        __score: (n: number) => g.debugSetScore(n),
       });
     }
     return () => {
@@ -87,9 +88,6 @@ export default function App() {
   const select = (id: string) => setProgress((p) => (p.owned.includes(id) ? { ...p, selected: id } : p));
 
   const me = getCharacter(progress.selected);
-  const skillNote: Record<SkillId, string> = {
-    none: '无技能', rescue: '保命技能', focus: '被动技能', shield: '连击技能', aim: '主动技能', slow: '主动技能', fortune: '收益技能', dash: '空中技能',
-  };
 
   return (
     <>
@@ -114,12 +112,9 @@ export default function App() {
           </div>
           <div className="btn-row">
             <button className="btn play" onClick={start}>开始游戏</button>
-            <button className="btn char" onClick={() => setShopOpen(true)}>
+            <button className="btn char" onClick={() => setShopOpen(true)} aria-label={`角色：${me.name}`}>
               <i style={{ background: me.color, boxShadow: `0 0 0 3px ${me.accent}` }} />
-              <span>
-                角色 · {me.name}
-                <small>{skillNote[me.skill.id]}</small>
-              </span>
+              <span>角色</span>
             </button>
           </div>
           <div className="meta">积分 {progress.bank}{progress.best ? ` · 历史最高 ${progress.best}` : ''}</div>

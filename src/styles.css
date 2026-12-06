@@ -17,12 +17,12 @@ button { font-family: inherit }
 
 /* ---------- HUD ---------- */
 .hud { position: fixed; left: max(22px, env(safe-area-inset-left)); top: max(22px, env(safe-area-inset-top)); pointer-events: none; z-index: 2 }
-.score { font: 700 54px/1 var(--num); color: var(--ink); transform-origin: left center; animation: pop .35s cubic-bezier(.2, 1.8, .4, 1) }
+.score { font: 700 54px/1 var(--num); color: var(--hud-ink, var(--ink)); transition: color .8s; transform-origin: left center; animation: pop .35s cubic-bezier(.2, 1.8, .4, 1) }
 @keyframes pop { 0% { transform: scale(1.35) } 100% { transform: scale(1) } }
 .badge { margin-top: 8px; padding: 5px 11px; border-radius: 99px; font-size: 13px; font-weight: 700; width: max-content; max-width: 70vw; background: rgba(255, 255, 255, .72); box-shadow: 0 2px 8px rgba(40, 44, 60, .12) }
 .badge.combo { color: #d9480f }
 .badge.luck { color: #6741d9 }
-.tip { position: fixed; left: 0; right: 0; bottom: max(15vh, 112px); text-align: center; font-size: 15px; font-weight: 600; color: rgba(58, 62, 76, .75); pointer-events: none; z-index: 2; transition: opacity .4s }
+.tip { position: fixed; left: 0; right: 0; bottom: max(15vh, 112px); text-align: center; font-size: 15px; font-weight: 600; color: var(--hud-ink, var(--ink)); opacity: .75; pointer-events: none; z-index: 2; transition: opacity .4s }
 
 .skill {
   position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: max(18px, env(safe-area-inset-bottom)); z-index: 3;
@@ -42,6 +42,21 @@ button { font-family: inherit }
 .sk-btn:disabled { background: #b9bcc6; box-shadow: none; cursor: default }
 .sk-btn:focus-visible { outline: 3px solid #2f6bff; outline-offset: 3px }
 
+/* biome banner: a quiet pill near the top that slides in and fades away */
+.biome-banner {
+  position: fixed; left: 50%; top: max(26px, env(safe-area-inset-top)); z-index: 3; pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 8px 22px 9px; border-radius: 99px; background: rgba(255, 255, 255, .78); box-shadow: 0 4px 16px rgba(30, 34, 50, .14);
+  font: 400 24px/1.1 "ZCOOL KuaiLe", var(--cn); color: #2b2f3a;
+  animation: banner 2.6s ease both;
+}
+.biome-banner small { font: 600 11px/1 var(--cn); color: #6b7080; letter-spacing: .08em }
+@keyframes banner {
+  0% { opacity: 0; transform: translate(-50%, -14px) }
+  12%, 78% { opacity: 1; transform: translate(-50%, 0) }
+  100% { opacity: 0; transform: translate(-50%, -8px) }
+}
+
 /* ---------- floating text ---------- */
 .fx { position: fixed; inset: 0; pointer-events: none; z-index: 4; overflow: hidden }
 .ft { position: absolute; left: 0; top: 0; font: 700 30px/1 var(--num); color: #fff; text-shadow: 0 2px 0 rgba(0, 0, 0, .18), 0 0 12px rgba(0, 0, 0, .15); white-space: nowrap; will-change: transform, opacity }
@@ -54,7 +69,7 @@ button { font-family: inherit }
 .menu { justify-content: space-between; background: linear-gradient(rgba(70, 74, 90, .35), rgba(70, 74, 90, 0) 40%, rgba(70, 74, 90, 0) 55%, rgba(70, 74, 90, .45)) }
 .title-block { text-align: center }
 h1 { margin: 0; font: 400 clamp(58px, 17vw, 84px)/1 "ZCOOL KuaiLe", var(--cn); color: #fff; letter-spacing: .04em; text-shadow: 0 4px 0 rgba(40, 44, 60, .25) }
-.sub { margin-top: 12px; color: #fff; font-size: 15px; font-weight: 600; text-shadow: 0 1px 4px rgba(0, 0, 0, .25) }
+.sub { margin-top: 12px; color: #fff; font-size: min(15px, 3.9vw); white-space: nowrap; font-weight: 600; text-shadow: 0 1px 4px rgba(0, 0, 0, .25) }
 .bottom { display: flex; flex-direction: column; align-items: center; gap: 14px; width: 100%; max-width: 380px }
 .legend { width: 100%; background: rgba(255, 255, 255, .86); border-radius: 18px; padding: 12px 14px; box-shadow: 0 8px 24px rgba(30, 34, 50, .18); display: grid; gap: 7px }
 .legend b { font-size: 13px; color: #6b7080; font-weight: 600 }
@@ -120,5 +135,6 @@ h1 { margin: 0; font: 400 clamp(58px, 17vw, 84px)/1 "ZCOOL KuaiLe", var(--cn); c
 }
 @media (prefers-reduced-motion: reduce) {
   .score { animation: none }
+  .biome-banner { animation: none; transform: translateX(-50%) }
   .panel { transition: none }
 }

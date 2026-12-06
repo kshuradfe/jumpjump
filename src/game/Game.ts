@@ -4,6 +4,7 @@ import { clamp, lerp, pick, rand, smooth } from './util';
 import { Sfx, buzz } from './audio';
 import { Effects } from './effects';
 import { SPECIALS, closest, contains, disposePlat, half, makePlat, makeStartPlat, topY, type Platform, type Special } from './platforms';
+import { Scenery } from './scenery';
 import { applyWobble, buildModel, disposeModel, getCharacter, type CharModel, type CharacterDef } from './characters';
 
 const V3 = THREE.Vector3;
@@ -27,6 +28,8 @@ export interface HudState {
   luck: number;
   jumps: number;
   skill: SkillHud | null;
+  /** name of the current scenery biome */
+  biome: string;
 }
 export interface GameCallbacks {
   onHud(h: HudState): void;
@@ -69,7 +72,9 @@ export class Game {
   private scene = new THREE.Scene();
   private camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
   private sun = new THREE.DirectionalLight(0xffffff, 2.3);
-  private ground: THREE.Mesh;
+  private hemi = new THREE.HemisphereLight(0xffffff, 0xaeb3c2, 1.55);
+  private ground: THREE.Mesh<THREE.PlaneGeometry, THREE.ShadowMaterial>;
+  private scenery: Scenery;
   private fx: Effects;
   private sfx = new Sfx();
 
@@ -83,7 +88,6 @@ export class Game {
   private shake = 0;
   private focus = new V3();
   private look = new V3();
-  private hue = 215;
   private luckRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial> | null = null;
   /** debug: force the next platform type */
   forceSpecial: Special = null;
@@ -122,7 +126,7 @@ export class Game {
     host.appendChild(r.domElement);
 
     const s = this.scene;
-    s.add(new THREE.HemisphereLight(0xffffff, 0xaeb3c2, 1.55));
+    s.add(this.hemi);
     const sun = this.sun;
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -157,6 +161,7 @@ export class Game {
     s.add(this.aimRing);
 
     this.fx = new Effects(s, this.camera, fxLayer);
+    this.scenery = new Scenery(s, host, { hemi: this.hemi, sun, ground: this.ground }, this.fx, () => this.plats);
     this.bindInput();
     this.resize();
     this.resetWorld();
@@ -214,6 +219,7 @@ export class Game {
     cancelAnimationFrame(this.raf);
     this.off.forEach((f) => f());
     for (const p of this.plats) disposePlat(this.scene, p);
+    this.scenery.reset();
     this.fx.dispose();
     disposeModel(this.model);
     this.sfx.dispose();
@@ -244,7 +250,8 @@ export class Game {
   };
 
   private bindInput() {
-    const isUi = (e: Event) => !!(e.target as Element | null)?.closest?.('[data-ui]');
+    // any real control must keep its default touch behaviour, or mobile browsers never fire its click
+    const isUi = (e: Event) => !!(e.target as Element | null)?.closest?.('[data-ui], button, a, input, select, textarea');
     const down = (e: PointerEvent) => {
       if (isUi(e) || e.button > 0) return;
       this.press();
@@ -295,6 +302,7 @@ export class Game {
     for (const p of this.plats) disposePlat(this.scene, p);
     this.plats = [];
     this.fx.clear();
+    this.scenery.reset();
     this.luckRing = null;
     this.score = 0;
     this.combo = 0;
@@ -304,6 +312,7 @@ export class Game {
     this.cur = makeStartPlat(this.scene);
     this.plats.push(this.cur);
     this.spawnNext();
+    this.scenery.decorateStart(this.cur, this.next);
     const ch = this.ch;
     Object.assign(ch, { mode: 'idle', s: 1, sv: 0, holdT: 0, deadT: 0, tx: 0, tvx: 0, tz: 0, tvz: 0, on: this.cur, landBounce: false });
     ch.qTilt.identity();
@@ -334,6 +343,7 @@ export class Game {
     p.dropping = true;
     p.dropV = 0;
     this.plats.push(p);
+    this.scenery.onSpawn(this.cur, p);
     this.next = p;
     this.ch.faceT = Math.atan2(dir.x - 0.8, dir.z + 0.8);
     if (this.luck > 0) {
@@ -346,7 +356,10 @@ export class Game {
     }
     while (this.plats.length > 7) {
       const old = this.plats.shift();
-      if (old) disposePlat(this.scene, old);
+      if (old) {
+        disposePlat(this.scene, old);
+        this.scenery.onRemove(old);
+      }
     }
   }
 
@@ -385,11 +398,12 @@ export class Game {
   }
 
   private emitHud() {
-    this.cb.onHud({ score: this.score, combo: this.combo, luck: this.luck, jumps: this.jumps, skill: this.skillHud() });
+    this.cb.onHud({ score: this.score, combo: this.combo, luck: this.luck, jumps: this.jumps, skill: this.skillHud(), biome: this.scenery.biome.name });
   }
 
   private addScore(pts: number, pos: Vec3, cls = '') {
     this.score += pts;
+    this.scenery.setScore(this.score);
     this.fx.floatText('+' + pts, pos, cls);
     this.emitHud();
   }
@@ -766,6 +780,7 @@ export class Game {
           ch.vel.x *= 0.4;
           ch.vel.z *= 0.4;
           this.shake = 0.35;
+          this.scenery.impact(R);
           this.sfx.noise(0.18, 0.5, 300);
           this.sfx.tone('sine', 110, 50, 0.2, 0.25);
           buzz(40);
@@ -934,13 +949,17 @@ export class Game {
     this.sun.target.position.copy(this.look);
     this.ground.position.set(this.focus.x, 0, this.focus.z);
 
-    // background drifts in hue as the score grows
-    const hueT = 215 + this.score * 2.2;
-    this.hue += (hueT - this.hue) * (1 - Math.exp(-1.5 * dt));
-    const hh = this.hue % 360;
-    this.host.style.background = `linear-gradient(hsl(${hh} 22% 92%),hsl(${(hh + 12) % 360} 16% 76%))`;
+    // biome sky, lighting, props, ambient particles
+    this.scenery.update(dt, this.time, this.focus, this.cur, this.next);
 
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Debug: jump the score (and scenery) to a value. */
+  debugSetScore(n: number) {
+    this.score = n;
+    this.scenery.setScore(n);
+    this.emitHud();
   }
 
   /** Debug snapshot used by the ?debug test hook. */
