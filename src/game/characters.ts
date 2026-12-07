@@ -36,8 +36,8 @@ export interface CharModel {
 
 export const CHARACTERS: CharacterDef[] = [
   {
-    id: 'doudou', name: '豆豆', price: 0, color: '#2f6bff', accent: '#47c96b',
-    intro: '头顶小芽的果冻豆，最初的伙伴。',
+    id: 'doudou', name: '豆豆', price: 0, color: '#a58cf7', accent: '#7bd88f',
+    intro: '头顶小芽的薰衣草果冻豆，最初的伙伴。',
     skill: { id: 'none', name: '无技能', kind: '普通', desc: '朴实无华，全靠手感。' },
   },
   {
@@ -110,25 +110,38 @@ function cheek(parent: THREE.Object3D, pos: Vec, color = '#ff9bb8') {
 }
 
 // ---------- the eight characters ----------
+/** A chubby lavender jelly bean: cream belly, peach cheeks, a little smile and a green sprout. */
 function doudou(): CharModel {
   const g = new THREE.Group();
-  add(g, new THREE.CapsuleGeometry(0.3, 0.46, 10, 28), std('#2f6bff', { roughness: 0.3 }), [0, 0.53, 0]);
-  const belly = add(g, new THREE.SphereGeometry(0.2, 20, 14), std('#7fa6ff'), [0, 0.4, 0.2], false);
-  belly.scale.set(1, 1.15, 0.5);
-  const eyes = [-1, 1].map((sx) => eye(g, [sx * 0.1, 0.73, 0.272]));
-  cheek(g, [-0.19, 0.63, 0.235]);
-  cheek(g, [0.19, 0.63, 0.235]);
-  const sprout = new THREE.Group();
-  sprout.position.y = 1.03;
-  g.add(sprout);
-  const gm = lam('#47c96b');
-  add(sprout, new THREE.CylinderGeometry(0.018, 0.024, 0.2, 6), gm, [0, 0.1, 0]);
+  // body: radius 0.32, straight part 0.34 → 0.98 tall, centre 0.49
+  add(g, new THREE.CapsuleGeometry(0.32, 0.34, 12, 32), std('#a58cf7', { roughness: 0.28 }), [0, 0.49, 0]);
+  const belly = add(g, new THREE.SphereGeometry(0.2, 22, 16), std('#fff1e0', { roughness: 0.55 }), [0, 0.37, 0.225], false);
+  belly.scale.set(1.05, 1.1, 0.5);
   for (const sx of [-1, 1]) {
-    const lf = add(sprout, new THREE.SphereGeometry(0.1, 12, 8), gm, [sx * 0.085, 0.21, 0]);
+    const foot = add(g, new THREE.SphereGeometry(0.08, 14, 10), std('#8b6ff0', { roughness: 0.4 }), [sx * 0.13, 0.04, 0.14]);
+    foot.scale.set(1, 0.55, 1.3);
+  }
+  const eyes = [-1, 1].map((sx) => eye(g, [sx * 0.1, 0.69, 0.3], '#2a2140'));
+  cheek(g, [-0.2, 0.58, 0.245], '#ff9eb8');
+  cheek(g, [0.2, 0.58, 0.245], '#ff9eb8');
+  const mouth = add(g, new THREE.TorusGeometry(0.03, 0.009, 6, 14, Math.PI), basic('#6b3a5a'), [0, 0.6, 0.318], false);
+  mouth.rotation.z = Math.PI;
+  // jelly highlight on the upper-left of the head
+  const shine = add(g, new THREE.SphereGeometry(0.06, 12, 8), basic('#ffffff', { transparent: true, opacity: 0.55 }), [-0.14, 0.82, 0.24], false);
+  shine.scale.set(0.7, 1, 0.35);
+  shine.rotation.z = 0.5;
+
+  const sprout = new THREE.Group();
+  sprout.position.y = 0.97;
+  g.add(sprout);
+  add(sprout, new THREE.CylinderGeometry(0.018, 0.024, 0.18, 6), lam('#4fb86a'), [0, 0.09, 0]);
+  const leaf = lam('#7bd88f');
+  for (const sx of [-1, 1]) {
+    const lf = add(sprout, new THREE.SphereGeometry(0.1, 12, 8), leaf, [sx * 0.085, 0.19, 0]);
     lf.scale.set(1, 0.32, 0.55);
     lf.rotation.z = sx * 0.5;
   }
-  return { group: g, eyes, wobble: sprout, wobbleAmp: 1, center: 0.53 };
+  return { group: g, eyes, wobble: sprout, wobbleAmp: 1, center: 0.49 };
 }
 
 function tuanzi(): CharModel {
