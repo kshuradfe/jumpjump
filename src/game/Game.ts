@@ -11,7 +11,8 @@ import {
 import { Scenery } from './scenery';
 import { Rabbit } from './rabbit';
 import { Tag } from './tag';
-import { applyWobble, buildModel, disposeModel, getCharacter, type CharModel, type CharacterDef } from './characters';
+import { getCharacter, type CharacterDef } from './characters';
+import { CharacterRig } from './rig';
 
 const V3 = THREE.Vector3;
 type Vec3 = THREE.Vector3;
@@ -147,15 +148,13 @@ export class Game {
   private crumbleTag: Tag;
   private zoom = 1;
 
-  // character rig: root (feet) -> sq (squash) -> flip (body centre) -> hold -> model
-  private rig = { root: new THREE.Group(), sq: new THREE.Group(), flip: new THREE.Group(), hold: new THREE.Group() };
-  private model: CharModel;
+  // character scene graph and visual motion (shared with the puzzle mode)
+  private rig: CharacterRig;
   private def: CharacterDef;
-  private qFace = new THREE.Quaternion();
   private ch = {
     mode: 'idle' as Mode, s: 1, sv: 0, holdT: 0, faceY: 0, faceT: 0, qTilt: new THREE.Quaternion(),
     vel: new V3(), axis: new V3(), th: 0, om: 0, piv: new V3(), p0: new V3(), fallN: new V3(), deadT: 0,
-    tx: 0, tvx: 0, tz: 0, tvz: 0, prevPos: new V3(), prevVel: new V3(), blink: 2.5, landBounce: false,
+    landBounce: false,
     on: null as Platform | null,
     /** sliding velocity after landing on ice */
     slide: new V3(),
@@ -175,7 +174,6 @@ export class Game {
   private raf = 0;
   private last = performance.now();
   private time = 0;
-  private emitAcc = 0;
   private off: (() => void)[] = [];
 
   constructor(host: HTMLElement, fxLayer: HTMLElement, cb: GameCallbacks) {
@@ -201,14 +199,8 @@ export class Game {
     this.ground.receiveShadow = true;
     s.add(this.ground);
 
-    const { root, sq, flip, hold } = this.rig;
-    root.add(sq);
-    sq.add(flip);
-    flip.add(hold);
-    s.add(root);
+    this.rig = new CharacterRig(s, 'doudou');
     this.def = getCharacter('doudou');
-    this.model = buildModel('doudou');
-    this.mountModel();
 
     const dotGeo = new THREE.SphereGeometry(0.05, 8, 6);
     for (let i = 0; i < 14; i++) {
@@ -236,10 +228,7 @@ export class Game {
   setCharacter(id: string) {
     if (this.def.id === id) return;
     this.def = getCharacter(id);
-    this.rig.hold.remove(this.model.group);
-    disposeModel(this.model);
-    this.model = buildModel(id);
-    this.mountModel();
+    this.rig.setCharacter(id);
     this.resetSkills();
     this.emitHud();
   }
@@ -279,6 +268,19 @@ export class Game {
     }
   }
 
+  /** Stop rendering while another mode owns the screen. */
+  pause() {
+    cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    this.sfx.chargeStop();
+  }
+
+  resume() {
+    if (this.raf) return;
+    this.last = performance.now();
+    this.raf = requestAnimationFrame(this.frame);
+  }
+
   dispose() {
     cancelAnimationFrame(this.raf);
     this.off.forEach((f) => f());
@@ -287,20 +289,13 @@ export class Game {
     this.rabbit.dispose();
     this.crumbleTag.remove();
     this.fx.dispose();
-    disposeModel(this.model);
+    this.rig.dispose(this.scene);
     this.sfx.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
 
   // ---------- setup ----------
-  private mountModel() {
-    const { flip, hold } = this.rig;
-    hold.add(this.model.group);
-    flip.position.y = this.model.center;
-    hold.position.y = -this.model.center;
-  }
-
   private resize = () => {
     const w = this.host.clientWidth || innerWidth;
     const h = this.host.clientHeight || innerHeight;
@@ -390,13 +385,12 @@ export class Game {
     this.spawnNext();
     this.scenery.decorateStart(this.cur, this.next);
     const ch = this.ch;
-    Object.assign(ch, { mode: 'idle', s: 1, sv: 0, holdT: 0, holdReal: 0, teeterT: 0, deadT: 0, tx: 0, tvx: 0, tz: 0, tvz: 0, on: this.cur, landBounce: false });
+    Object.assign(ch, { mode: 'idle', s: 1, sv: 0, holdT: 0, holdReal: 0, teeterT: 0, deadT: 0, on: this.cur, landBounce: false });
     ch.qTilt.identity();
     this.rig.flip.quaternion.identity();
     this.rig.root.position.set(0, H, 0);
     ch.faceY = ch.faceT;
-    ch.prevPos.copy(this.rig.root.position);
-    ch.prevVel.set(0, 0, 0);
+    this.rig.settle();
     this.fl = null;
     this.focus.set((this.cur.x + this.next.x) / 2, 0, (this.cur.z + this.next.z) / 2);
     this.emitHud();
@@ -947,16 +941,8 @@ export class Game {
       const ps = ch.on.s;
       ch.on.s += (1 - 0.3 * e - ps) * Math.min(1, 22 * h);
       ch.on.v = (ch.on.s - ps) / h;
-      const cs = ch.s;
-      ch.s += (1 - 0.45 * e - cs) * Math.min(1, 26 * h);
-      ch.sv = (ch.s - cs) / h;
-    } else {
-      const K = ch.landBounce ? 200 : 330;
-      const Cd = ch.landBounce ? 6 : 10.5;
-      ch.sv += (-K * (ch.s - 1) - Cd * ch.sv) * h;
-      ch.s += ch.sv * h;
-      if (ch.landBounce && Math.abs(ch.s - 1) < 0.01 && Math.abs(ch.sv) < 0.1) ch.landBounce = false;
-    }
+      CharacterRig.stepSquash(ch, h, e);
+    } else CharacterRig.stepSquash(ch, h, null);
 
     if ((ch.mode === 'idle' || ch.mode === 'charge') && ch.on) {
       const p = ch.on;
@@ -1112,63 +1098,12 @@ export class Game {
     for (let i = 0; i < n; i++) this.step(dt / n);
 
     const ch = this.ch;
-    const { root, sq } = this.rig;
-    const model = this.model;
-
-    // squash & stretch with volume preservation
-    let s = clamp(ch.s, 0.42, 1.6);
-    if (ch.mode === 'idle') s += 0.014 * Math.sin(this.time * 3.3);
-    const sx = 1 / Math.sqrt(s);
-    sq.scale.set(sx, s, sx);
+    const R = this.rig.root.position;
     const k = ch.mode === 'charge' ? Math.min(ch.holdT / MAX_HOLD, 1) : 0;
-    if (k > 0.7) {
-      const a = ((k - 0.7) / 0.3) * 0.035;
-      sq.position.set(rand(-a, a), 0, rand(-a, a));
-    } else sq.position.set(0, 0, 0);
-    this.qFace.setFromAxisAngle(UP, ch.faceY);
-    root.quaternion.copy(ch.qTilt).multiply(this.qFace);
-
-    // secondary motion: springs driven by the body's acceleration
-    const R = root.position;
-    const vel = new V3().copy(R).sub(ch.prevPos).divideScalar(Math.max(dt, 1e-4));
-    const acc = vel.clone().sub(ch.prevVel).divideScalar(Math.max(dt, 1e-4));
-    ch.prevPos.copy(R);
-    ch.prevVel.copy(vel);
-    if (acc.length() > 400) acc.setLength(400);
-    acc.applyAxisAngle(UP, -ch.faceY);
-    const sqA = -ch.sv * 4;
-    ch.tvx += (-110 * ch.tx - 7 * ch.tvx - acc.x * 0.02 + (k > 0.7 ? rand(-30, 30) * k : 0)) * dt;
-    ch.tx = clamp(ch.tx + ch.tvx * dt, -1, 1);
-    ch.tvz += (-110 * ch.tz - 7 * ch.tvz - acc.z * 0.02 + (acc.y + sqA) * 0.012) * dt;
-    ch.tz = clamp(ch.tz + ch.tvz * dt, -1, 1);
-    applyWobble(model, ch.tx, ch.tz);
-
-    // eyes: blink, squint while straining, closed when knocked out
-    ch.blink -= dt;
-    let ey = 1;
-    if (ch.blink < 0) {
-      ey = 0.1;
-      if (ch.blink < -0.11) ch.blink = rand(2, 4.5);
-    }
-    if (ch.mode === 'charge') ey = Math.min(ey, 1 - 0.75 * smooth(Math.min(1, k * 1.6)));
-    if (ch.mode === 'fall' || ch.mode === 'dead' || ch.mode === 'topple') ey = 0.12;
-    for (const e of model.eyes) e.scale.y = ey * (e.userData.sy ?? 1);
-    model.tick?.(this.time, k);
-
-    // charge particles converging on the character
-    if (ch.mode === 'charge' && ch.on) {
-      this.emitAcc += dt * (18 + 50 * k);
-      while (this.emitAcc > 1) {
-        this.emitAcc--;
-        const a = Math.random() * Math.PI * 2;
-        const r = rand(1.3, 2.2);
-        const life = rand(0.38, 0.55);
-        const top = topY(ch.on);
-        const p0 = new V3(R.x + Math.cos(a) * r, top + rand(0.05, 1.3), R.z + Math.sin(a) * r);
-        const tgt = new V3(R.x, top + 0.35, R.z);
-        this.fx.emit({ pos: p0, vel: tgt.sub(p0).divideScalar(life), life, size: rand(0.035, 0.07), mode: 'in', color: Math.random() < 0.25 ? this.def.accent : '#ffffff' });
-      }
-    }
+    this.rig.pose(dt, this.time, ch, {
+      pose: ch.mode === 'idle' ? 'idle' : ch.mode === 'charge' ? 'charge' : ch.mode === 'fly' ? 'air' : 'out',
+      k, chargeTop: ch.mode === 'charge' && ch.on ? topY(ch.on) : null, accent: this.def.accent, fx: this.fx,
+    });
     this.updateAim();
 
     // platforms squash with their spring (bulging a little, like the character), crumble shakes, then collapses

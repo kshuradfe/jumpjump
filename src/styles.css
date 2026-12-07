@@ -138,12 +138,133 @@ h1 { margin: 0; font: 400 clamp(58px, 17vw, 84px)/1 "ZCOOL KuaiLe", var(--cn); c
 .pick-sub { font-size: 11px; color: #6b7080 }
 .pick:focus-visible, .back:focus-visible { outline: 3px solid #2f6bff; outline-offset: 2px }
 
+/* ---------- puzzle mode 「谜境回廊」 ---------- */
+.btn.pz-entry {
+  height: 52px; margin-top: 0; font-size: 17px; color: #fff; gap: 8px;
+  background: linear-gradient(100deg, #5b5fa8, #a27bc4 55%, #f0a27c); box-shadow: 0 8px 22px rgba(60, 40, 110, .35);
+}
+.btn.pz-entry small { font-size: 12px; font-weight: 600; opacity: .8 }
+.pz-entry-ico { width: 18px; height: 18px; border-radius: 50%; border: 3px solid #fff; position: relative }
+.pz-entry-ico::after { content: ""; position: absolute; left: 50%; top: 2px; width: 2px; height: 6px; margin-left: -1px; background: #fff; border-radius: 1px; transform-origin: 50% 100% }
+
+.levels { position: fixed; inset: 0; z-index: 6; display: flex; justify-content: center; align-items: center; padding: 14px; background: linear-gradient(rgba(52, 46, 96, .7), rgba(110, 70, 110, .55)); overflow-y: auto; touch-action: pan-y }
+.levels-card { width: 100%; max-width: 440px; max-height: 100%; overflow-y: auto; background: #fffaf4; border-radius: 24px; padding: 14px 16px 18px; box-shadow: 0 20px 50px rgba(20, 22, 34, .35) }
+.levels h2 { margin: 12px 0 2px; font: 400 32px/1.1 "ZCOOL KuaiLe", var(--cn); color: #3d3470 }
+.levels-sub { margin: 4px 0 12px; font-size: 13px; line-height: 1.5; color: #6b6480 }
+.level-list { display: grid; gap: 10px }
+.level {
+  display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; gap: 12px; align-items: center; text-align: left; width: 100%;
+  padding: 12px; border: 0; border-radius: 18px; cursor: pointer; font-family: inherit; color: var(--ink);
+  background: linear-gradient(110deg, #ece6ff, #ffe6da); box-shadow: inset 0 0 0 2px rgba(91, 95, 168, .18); min-height: 44px;
+}
+.level:active { transform: scale(.98) }
+.level:focus-visible { outline: 3px solid #2f6bff; outline-offset: 2px }
+.level.locked { background: #f0eef3; box-shadow: none; cursor: default; opacity: .75 }
+.lv-num { width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; font: 700 24px/1 var(--num); color: #fff; background: linear-gradient(150deg, #5b5fa8, #b07cc0) }
+.level.locked .lv-num { background: #c9c5d3 }
+.lv-body { display: grid; gap: 3px }
+.lv-name { font: 400 20px/1.15 "ZCOOL KuaiLe", var(--cn) }
+.lv-name em { white-space: nowrap; margin-left: 8px; font: 700 11px/1 var(--cn); font-style: normal; color: #2b8a3e; background: #d3f9d8; padding: 3px 7px; border-radius: 99px; vertical-align: 3px }
+.lv-story { font-size: 12.5px; line-height: 1.4; color: #5f5a70 }
+.lv-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-top: 2px }
+.lv-time { white-space: nowrap; margin-left: 8px; font-size: 12px; color: #6b6480; font-weight: 600 }
+.lv-go { padding: 9px 14px; border-radius: 99px; background: #3d3470; color: #fff; font-weight: 700; font-size: 14px }
+
+.ico-star path { fill: rgba(255, 255, 255, .35); stroke: rgba(60, 50, 90, .35); stroke-width: 1.2 }
+.ico-star.on path { fill: #ffd34d; stroke: #d99a00 }
+.levels .ico-star path { fill: #ddd8e6; stroke: none }
+.levels .ico-star.on path { fill: #ffc531 }
+.ico-heart path { fill: rgba(255, 255, 255, .3); stroke: rgba(60, 50, 90, .3); stroke-width: 1.2 }
+.ico-heart.on path { fill: #ff6b8a; stroke: #d6336c }
+
+.pz-stage { position: fixed; inset: 0; z-index: 1; overflow: hidden }
+.pz-stage canvas { position: relative; display: block; width: 100%; height: 100% }
+.pz-loading { display: grid; place-items: center; color: #fff; font-weight: 700; background: linear-gradient(180deg, #4b4f8f, #e3a3ad 60%, #ffd3a5) }
+.pz-glow { position: absolute; inset: 0; opacity: 0; transition: opacity 3s ease; pointer-events: none }
+
+.pz-top { position: fixed; z-index: 3; left: max(14px, env(safe-area-inset-left)); top: max(14px, env(safe-area-inset-top)); pointer-events: none; transition: opacity .5s }
+.pz-name { font: 400 19px/1.1 "ZCOOL KuaiLe", var(--cn); color: #fff; text-shadow: 0 2px 6px rgba(40, 30, 80, .45) }
+.pz-stats { display: flex; gap: 8px; margin-top: 6px }
+.pz-stars, .pz-lives { display: flex; gap: 1px; padding: 4px 7px; border-radius: 99px; background: rgba(40, 32, 80, .28) }
+.pz-ctrl { position: fixed; z-index: 3; right: max(12px, env(safe-area-inset-right)); top: max(12px, env(safe-area-inset-top)); display: flex; gap: 8px }
+.pz-small {
+  min-height: 40px; min-width: 52px; padding: 0 14px; border: 0; border-radius: 99px; cursor: pointer; font: 700 14px var(--cn);
+  color: #3d3470; background: rgba(255, 255, 255, .82); box-shadow: 0 3px 10px rgba(40, 30, 80, .2);
+}
+.pz-small:disabled { opacity: .5; cursor: default }
+.pz-small:focus-visible, .dp:focus-visible, .pz-turn:focus-visible { outline: 3px solid #2f6bff; outline-offset: 2px }
+
+.pz-hint {
+  position: fixed; z-index: 3; left: 50%; bottom: calc(max(18px, env(safe-area-inset-bottom)) + 132px); transform: translateX(-50%);
+  width: max-content; max-width: min(88vw, 420px); padding: 8px 16px; border-radius: 16px; pointer-events: none;
+  background: rgba(40, 32, 80, .55); color: #fff; font-size: 14px; font-weight: 600; line-height: 1.45; text-align: center;
+  animation: hint 9s ease both;
+}
+@keyframes hint {
+  0% { opacity: 0; transform: translate(-50%, 8px) }
+  5%, 85% { opacity: 1; transform: translate(-50%, 0) }
+  100% { opacity: 0; transform: translate(-50%, 0) }
+}
+
+.dpad {
+  position: fixed; z-index: 3; left: max(14px, env(safe-area-inset-left)); bottom: max(18px, env(safe-area-inset-bottom));
+  display: grid; grid-template-columns: repeat(2, 54px); gap: 8px; transition: opacity .4s;
+}
+.dp {
+  width: 54px; height: 54px; border: 0; border-radius: 16px; cursor: pointer; display: grid; place-items: center;
+  color: #4b4378; background: rgba(255, 255, 255, .55); box-shadow: 0 3px 10px rgba(40, 30, 80, .18); transition: transform .1s, background .15s;
+}
+.dp:active { transform: scale(.92) }
+.dp.on { color: #fff; background: #5b4fa8; box-shadow: 0 0 0 3px rgba(255, 255, 255, .7), 0 4px 12px rgba(40, 30, 80, .3) }
+
+.pz-turn {
+  position: fixed; z-index: 3; right: max(16px, env(safe-area-inset-right)); bottom: max(22px, env(safe-area-inset-bottom));
+  width: 84px; height: 84px; border: 0; border-radius: 50%; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  color: #5a3a00; font: 700 15px var(--cn); background: radial-gradient(circle at 35% 30%, #ffe9a6, #f0b33c); box-shadow: 0 6px 0 #b8852f, 0 10px 22px rgba(60, 40, 0, .3);
+  animation: turnIn .35s cubic-bezier(.2, 1.6, .4, 1);
+}
+.pz-turn:active { transform: translateY(4px); box-shadow: 0 2px 0 #b8852f }
+.pz-turn:disabled { filter: saturate(.4); opacity: .8 }
+@keyframes turnIn { from { transform: scale(.4); opacity: 0 } }
+
+.pz-title {
+  position: fixed; z-index: 3; left: 50%; top: 30%; transform: translateX(-50%); pointer-events: none; text-align: center; color: #fff;
+  display: flex; flex-direction: column; align-items: center; gap: 6px; animation: title 3.6s ease both; width: max-content;
+}
+.pz-title small { font-size: 14px; font-weight: 700; letter-spacing: .3em; opacity: .85 }
+.pz-title b { font: 400 clamp(44px, 13vw, 64px)/1 "ZCOOL KuaiLe", var(--cn); text-shadow: 0 4px 16px rgba(40, 30, 80, .45); font-weight: 400 }
+.pz-title span { margin-top: 14px; font-size: 13px; opacity: .7 }
+@keyframes title {
+  0% { opacity: 0; transform: translate(-50%, 10px) }
+  15%, 75% { opacity: 1; transform: translate(-50%, 0) }
+  100% { opacity: 0; transform: translate(-50%, -6px) }
+}
+
+.pz-result { justify-content: center; gap: 10px; background: rgba(40, 32, 80, .55); animation: fadeIn .5s ease both }
+.pz-result.win { background: radial-gradient(ellipse at 50% 45%, rgba(50, 40, 110, .62), rgba(70, 50, 120, .25) 75%) }
+@keyframes fadeIn { from { opacity: 0 } }
+.pz-result .lbl { color: rgba(255, 255, 255, .85); font-size: 15px; font-weight: 700; letter-spacing: .2em }
+.pz-res-title { font: 400 clamp(40px, 12vw, 58px)/1.1 "ZCOOL KuaiLe", var(--cn); color: #fff; text-shadow: 0 4px 16px rgba(40, 30, 80, .4); text-align: center }
+.pz-res-stars { display: flex; gap: 10px; margin: 6px 0 }
+.pz-res-stars span { animation: starPop .5s cubic-bezier(.2, 1.8, .4, 1) both }
+@keyframes starPop { from { transform: scale(0) rotate(-40deg); opacity: 0 } }
+.pz-res-stats { color: #fff; font-weight: 600; font-size: 15px; text-shadow: 0 1px 4px rgba(0, 0, 0, .25) }
+.pz-result .earn { color: #ffe066; font-weight: 700; font-size: 15px; background: rgba(30, 24, 70, .55); padding: 6px 14px; border-radius: 99px }
+.pz-result .earn.dim { color: #fff; font-weight: 600 }
+.pz-result .btn-row { margin-top: 22px; max-width: 380px }
+
 @media (max-width: 360px) {
   .btn { font-size: 16px; padding: 0 14px }
+  .level { grid-template-columns: 40px minmax(0, 1fr) auto; gap: 10px; padding: 10px }
+  .lv-num { width: 40px; height: 40px; font-size: 21px }
+  .lv-go { padding: 8px 11px; font-size: 13px }
+  .dpad { grid-template-columns: repeat(2, 50px); gap: 7px }
+  .dp { width: 50px; height: 50px }
+  .pz-turn { width: 76px; height: 76px }
   .roster { gap: 6px }
 }
 @media (prefers-reduced-motion: reduce) {
-  .score { animation: none }
+  .score, .pz-hint, .pz-title, .pz-turn, .pz-res-stars span { animation: none }
   .biome-banner { animation: none; transform: translateX(-50%) }
   .panel { transition: none }
 }

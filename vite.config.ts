@@ -7,6 +7,13 @@ export default defineConfig({
   base: './',
   plugins: [react()],
   build: {
-    chunkSizeWarningLimit: 900,
+    // the three.js chunk alone is ~590 kB minified and can't be split further
+    chunkSizeWarningLimit: 650,
+    rolldownOptions: {
+      output: {
+        // three.js in its own long-lived chunk; the game code and the lazily loaded puzzle mode stay small
+        codeSplitting: { groups: [{ name: 'three', test: /node_modules[\/]three[\/]/ }] },
+      },
+    },
   },
 });

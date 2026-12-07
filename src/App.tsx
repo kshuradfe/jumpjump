@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { Game, type HudState } from './game/Game';
 import { getCharacter } from './game/characters';
 import type { Special, Trap } from './game/platforms';
-import { loadProgress, saveProgress, type Progress } from './store/progress';
+import { applyPuzzle, loadProgress, saveProgress, type Progress } from './store/progress';
 import { Hud } from './components/Hud';
 import { Shop } from './components/Shop';
+import { LevelSelect } from './components/LevelSelect';
 
-type Screen = 'menu' | 'play' | 'over';
+type Screen = 'menu' | 'play' | 'over' | 'levels' | 'puzzle';
+// the puzzle mode (engine, levels, builders) loads on first use
+const PuzzleView = lazy(() => import('./components/PuzzleView').then((m) => ({ default: m.PuzzleView })));
 interface Result {
   score: number;
   newBest: boolean;
@@ -29,6 +32,7 @@ export default function App() {
   const [progress, setProgress] = useState<Progress>(loadProgress);
   const [hud, setHud] = useState<HudState>({ score: 0, combo: 0, luck: 0, jumps: 0, skill: null, biome: '森林', buff: null, mult: 1 });
   const [result, setResult] = useState<Result | null>(null);
+  const [puzzleId, setPuzzleId] = useState('clocktower');
   const progRef = useRef(progress);
   progRef.current = progress;
 
@@ -70,6 +74,22 @@ export default function App() {
   useEffect(() => {
     gameRef.current?.setCharacter(progress.selected);
   }, [progress.selected]);
+
+  // only one render loop at a time: the endless scene sleeps while a puzzle level runs
+  useEffect(() => {
+    if (screen === 'puzzle') gameRef.current?.pause();
+    else gameRef.current?.resume();
+  }, [screen]);
+
+  const clearPuzzle = useCallback(
+    (stars: boolean[], time: number) => {
+      const { next, reward } = applyPuzzle(progRef.current, puzzleId, stars, time);
+      progRef.current = next;
+      setProgress(next);
+      return reward;
+    },
+    [puzzleId],
+  );
 
   const start = useCallback(() => {
     gameRef.current?.start();
@@ -119,12 +139,31 @@ export default function App() {
               <span>角色</span>
             </button>
           </div>
+          <button className="btn wide pz-entry" onClick={() => setScreen('levels')}>
+            <span className="pz-entry-ico" aria-hidden />谜境回廊<small>解谜模式</small>
+          </button>
           <div className="meta">积分 {progress.bank}{progress.best ? ` · 历史最高 ${progress.best}` : ''}</div>
         </div>
       </div>
 
       {shopOpen && screen === 'menu' && (
         <Shop progress={progress} onClose={() => setShopOpen(false)} onBuy={buy} onSelect={select} />
+      )}
+
+      {screen === 'levels' && (
+        <LevelSelect
+          progress={progress}
+          onClose={() => setScreen('menu')}
+          onPlay={(id) => {
+            setPuzzleId(id);
+            setScreen('puzzle');
+          }}
+        />
+      )}
+      {screen === 'puzzle' && (
+        <Suspense fallback={<div className="pz-stage pz-loading">正在展开谜境…</div>}>
+          <PuzzleView key={puzzleId} levelId={puzzleId} charId={progress.selected} onClear={clearPuzzle} onExit={() => setScreen('levels')} />
+        </Suspense>
       )}
 
       <div className={'panel over' + (screen === 'over' ? '' : ' hide')}>
