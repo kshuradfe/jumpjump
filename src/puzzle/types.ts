@@ -25,6 +25,20 @@ export interface BlockDef {
   goal?: boolean;
   /** while standing here the camera also frames this point (and zooms to show it) */
   frame?: { at: readonly [number, number, number]; zoom: number };
+  /** a page-turn pad: standing here shows the 「翻页」 button that flips gravity (keep top + bot = level.mirror) */
+  flip?: boolean;
+  /** a rolling shelf: 「推动」 carries it (and you) between (x, z) and `to` */
+  slider?: { to: readonly [number, number]; dur?: number };
+  /** keeps flying round an ellipse (x, z are ignored); riders are carried, never a respawn point */
+  path?: { cx: number; cz: number; a: number; b: number; period: number; phase?: number };
+  /** landing here switches this switch on (it stays on) */
+  switch?: string;
+  /** only exists once this switch is on ('ink' = all pages found); slides in from `hide` */
+  when?: string;
+  hide?: readonly [number, number, number];
+  /** seconds after the switch before it starts to appear, and how long it takes */
+  delay?: number;
+  dur?: number;
 }
 
 /** A group of blocks and decoration that turns 90° around a vertical axis each time its control is used. */
@@ -43,6 +57,8 @@ export interface PortalDef {
   n: readonly [number, number];
   r: number;
   to: string;
+  /** which way is up for this ring (1 normal, -1 hanging); leaving through it sets gravity that way */
+  up?: 1 | -1;
 }
 
 export interface StarDef {
@@ -52,7 +68,7 @@ export interface StarDef {
 }
 
 export interface HintDef {
-  /** shown when landing on this block (or 'start', 'rotate', 'illusion', 'fall') */
+  /** shown when landing on this block (or 'start', 'rotate', 'illusion', 'flip', 'gflip', 'slide', 'page1'.., 'ink') */
   on: string;
   text: string;
 }
@@ -67,8 +83,16 @@ export interface LevelView {
   world: THREE.Object3D[];
   /** star pickups, matched to LevelDef.stars by index */
   stars: THREE.Object3D[];
+  /** page pickups, matched to LevelDef.pages by index */
+  pages?: THREE.Object3D[];
   /** called every frame */
   update(dt: number, t: number, s: ViewState): void;
+  /** a switch was turned on (`instant` when restoring) */
+  switched?(id: string, instant: boolean): void;
+  /** a `when` block is appearing: 0 hidden .. 1 fully there (called every frame while it changes) */
+  reveal?(id: string, k: number): void;
+  /** a page was found (n = how many so far) */
+  page?(n: number): void;
   /** a rotor starts turning from turn `from` to `to` over `dur` seconds */
   rotate?(rotor: string, from: number, to: number, dur: number): void;
   /** an illusion block became solid or faded; `instant` on reset */
@@ -91,6 +115,8 @@ export interface ViewState {
   winT: number;
   /** current visual angle of each rotor (radians) */
   rotors: Record<string, number>;
+  /** the world's vertical scale: 1 normal, -1 flipped, in between while turning over */
+  flip: number;
 }
 
 export interface LevelDef {
@@ -116,6 +142,18 @@ export interface LevelDef {
   /** finale wide shot: centre, and the half-extent (world units) that must fit on screen */
   outro: { at: readonly [number, number, number]; fit: number };
   lives: number;
+  /** floating text when the goal is reached (default 「当——」) */
+  winCry?: string;
+  /** gravity flips mirror the world about y = mirror / 2 */
+  mirror?: number;
+  /** falling below lo (normal) or above hi (flipped) loses a life */
+  fall?: { lo: number; hi: number };
+  /** the sky while flipped */
+  skyFlip?: string;
+  /** mandatory pickups; once all are found, blocks with when: 'ink' appear */
+  pages?: StarDef[];
+  /** camera shots: when a switch turns on, and when the ink bridge draws */
+  shots?: Record<string, { at: readonly [number, number, number]; zoom: number; dur: number }>;
   build(): LevelView;
 }
 
@@ -131,4 +169,6 @@ export interface LevelInfo {
   /** result card titles */
   winText?: string;
   loseText?: string;
+  /** result-card line when some star sand was missed */
+  missText?: string;
 }

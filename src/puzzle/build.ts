@@ -460,3 +460,202 @@ export function disposeTree(o: THREE.Object3D) {
     }
   });
 }
+
+// ---------- library pieces ----------
+/** A closed book lying flat: cover, page block and spine (on −x). Top at y = 0. */
+export function book(w: number, h: number, d: number, cover: string, pages = '#fff3d6') {
+  const g = new THREE.Group();
+  const t = Math.min(0.06, h * 0.18);
+  box(g, w, t, d, cover, 0, -t / 2, 0);
+  box(g, w, t, d, cover, 0, -h + t / 2, 0);
+  box(g, t * 1.6, h, d, cover, -w / 2 + t * 0.8, -h / 2, 0);
+  box(g, w - t * 1.4, h - t * 2, d - t * 1.2, pages, t * 0.5, -h / 2, 0);
+  // a couple of gilt bands on the spine
+  for (const k of [0.3, 0.7]) box(g, t * 1.7, h * 0.12, d * 0.9, '#e2ac45', -w / 2 + t * 0.8, -h * k, 0);
+  return g;
+}
+
+const BOOK_COLS = ['#e07a5f', '#5b8fd6', '#7cc17a', '#f2c14e', '#b07ad6', '#e8a0b8', '#4fb3a9', '#d9614c', '#6d6bd0', '#f0e2c0'];
+/**
+ * A shelf wall of book spines facing +z, spanning x −w/2..w/2 and y from 0 down to −h (rows every ~0.72).
+ * Books are instanced, so a whole bookcase face is a single draw.
+ */
+export function bookWall(w: number, h: number, seed: number, rowH = 0.72) {
+  const g = new THREE.Group();
+  let s = seed;
+  const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const rows = Math.max(1, Math.floor(h / rowH));
+  const gap = (h - rows * rowH) / 2;
+  const items: { x: number; y: number; bw: number; bh: number; pz: number; c: string; tilt: number }[] = [];
+  for (let i = 0; i < rows; i++) {
+    const y0 = -gap - (i + 1) * rowH + 0.05; // shelf board top of this row
+    box(g, w, 0.05, 0.3, '#7a4e33', 0, y0 - 0.025, -0.12);
+    let x = -w / 2 + 0.04;
+    while (x < w / 2 - 0.08) {
+      const bw = 0.09 + r() * 0.11;
+      if (x + bw > w / 2 - 0.04) break;
+      if (r() < 0.07) {
+        x += bw; // a gap on the shelf
+        continue;
+      }
+      const bh = rowH * (0.55 + r() * 0.32);
+      const tilt = r() < 0.06 ? (r() - 0.5) * 0.5 : 0;
+      items.push({ x: x + bw / 2, y: y0 + bh / 2, bw, bh, pz: 0.01 + r() * 0.04, c: BOOK_COLS[Math.floor(r() * BOOK_COLS.length)], tilt });
+      x += bw + 0.008;
+    }
+  }
+  const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 0.26), new THREE.MeshLambertMaterial({ flatShading: true }), items.length);
+  const o = new THREE.Object3D();
+  const c = new THREE.Color();
+  items.forEach((b, i) => {
+    o.position.set(b.x, b.y, -0.13 + b.pz);
+    o.rotation.set(0, 0, b.tilt);
+    o.scale.set(b.bw, b.bh, 1);
+    o.updateMatrix();
+    im.setMatrixAt(i, o.matrix);
+    im.setColorAt(i, c.set(b.c));
+  });
+  im.castShadow = true;
+  im.receiveShadow = true;
+  g.add(im);
+  return g;
+}
+
+/** Big folded-paper plane facing +x; its back (the place to stand) is at y = 0. */
+export function paperPlane(c = '#fffdf7', stripe = '#ff8c7a') {
+  const g = new THREE.Group();
+  const m = new THREE.MeshLambertMaterial({ color: c, side: THREE.DoubleSide, flatShading: true });
+  const ms = new THREE.MeshLambertMaterial({ color: stripe, side: THREE.DoubleSide, flatShading: true });
+  const tri = (pts: number[], mat: THREE.Material) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    geo.computeVertexNormals();
+    const me = new THREE.Mesh(geo, mat);
+    me.castShadow = true;
+    me.receiveShadow = true;
+    g.add(me);
+    return me;
+  };
+  const L = 1.25; // nose at +L, tail at -L
+  // two wings, slightly raised at the tips
+  tri([L, 0, 0, -L, 0, 0, -L * 0.85, 0.06, 0.9], m);
+  tri([L, 0, 0, -L * 0.85, 0.06, -0.9, -L, 0, 0], m);
+  // stripes along the wing tips
+  tri([-L * 0.2, 0.02, 0.36, -L * 0.85, 0.065, 0.9, -L * 0.7, 0.06, 0.88], ms);
+  tri([-L * 0.2, 0.02, -0.36, -L * 0.7, 0.06, -0.88, -L * 0.85, 0.065, -0.9], ms);
+  // the keel folds underneath
+  tri([L, 0, 0, -L, 0, 0, -L * 0.9, -0.38, 0], m);
+  tri([L * 0.9, -0.02, 0.01, -L * 0.9, -0.38, 0.01, -L, 0, 0.01], m);
+  // a crease down the middle
+  box(g, L * 2, 0.01, 0.03, '#e8e0d0', 0, 0.006, 0);
+  return g;
+}
+
+function pageTexture() {
+  const c = document.createElement('canvas');
+  c.width = 96;
+  c.height = 120;
+  const x = c.getContext('2d')!;
+  x.fillStyle = '#fff6dc';
+  x.fillRect(0, 0, 96, 120);
+  x.strokeStyle = '#c9a86a';
+  x.lineWidth = 3;
+  x.strokeRect(4, 4, 88, 112);
+  // a scrap of sky map: a dotted path, a compass and some lines of text
+  x.strokeStyle = '#5b4fa8';
+  x.lineWidth = 2.5;
+  x.setLineDash([5, 5]);
+  x.beginPath();
+  x.moveTo(16, 92);
+  x.bezierCurveTo(30, 60, 64, 82, 78, 40);
+  x.stroke();
+  x.setLineDash([]);
+  x.beginPath();
+  x.arc(70, 26, 10, 0, Math.PI * 2);
+  x.stroke();
+  x.beginPath();
+  x.moveTo(70, 12);
+  x.lineTo(70, 40);
+  x.moveTo(56, 26);
+  x.lineTo(84, 26);
+  x.stroke();
+  x.fillStyle = '#e07a5f';
+  x.beginPath();
+  x.arc(16, 92, 4, 0, Math.PI * 2);
+  x.fill();
+  x.strokeStyle = 'rgba(58,48,70,.55)';
+  x.lineWidth = 2;
+  for (let i = 0; i < 4; i++) {
+    x.beginPath();
+    x.moveTo(12, 18 + i * 9);
+    x.lineTo(46 - (i % 2) * 8, 18 + i * 9);
+    x.stroke();
+  }
+  return new THREE.CanvasTexture(c);
+}
+/** A lost page of the sky map: a glowing parchment sheet (child 0 spins). */
+export function pagePickup() {
+  const g = new THREE.Group();
+  const spin = new THREE.Group();
+  g.add(spin);
+  const geo = new THREE.PlaneGeometry(0.46, 0.58, 2, 2);
+  // a gentle curl
+  const p = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < p.count; i++) p.setZ(i, 0.05 * Math.sin((p.getX(i) / 0.46 + 0.5) * Math.PI));
+  geo.computeVertexNormals();
+  const m = new THREE.MeshBasicMaterial({ map: pageTexture(), side: THREE.DoubleSide });
+  const me = new THREE.Mesh(geo, m);
+  me.rotation.z = 0.12;
+  spin.add(me);
+  g.add(halo('#c9b6ff', 1.3, 0.75));
+  return g;
+}
+
+export interface Owl {
+  group: THREE.Group;
+  head: THREE.Group;
+  lids: THREE.Object3D[];
+}
+/** A round little owl standing on y = 0, facing +z. */
+export function owl(): Owl {
+  const g = new THREE.Group();
+  const body = new THREE.IcosahedronGeometry(0.24, 1);
+  body.scale(1, 1.2, 0.95);
+  mesh(g, body, lam('#9a6b4f'), 0, 0.27, 0);
+  const belly = new THREE.IcosahedronGeometry(0.16, 1);
+  belly.scale(1, 1.25, 0.6);
+  mesh(g, belly, lam('#f2dcb8'), 0, 0.23, 0.12);
+  for (const s of [-1, 1]) {
+    const wing = new THREE.IcosahedronGeometry(0.12, 0);
+    wing.scale(0.5, 1.3, 1);
+    mesh(g, wing, lam('#7d543d'), s * 0.22, 0.27, -0.01);
+    box(g, 0.05, 0.03, 0.08, '#f0a640', s * 0.08, 0.015, 0.06);
+  }
+  const head = new THREE.Group();
+  head.position.y = 0.52;
+  g.add(head);
+  const hg = new THREE.IcosahedronGeometry(0.21, 1);
+  hg.scale(1.1, 0.95, 1);
+  mesh(head, hg, lam('#9a6b4f'), 0, 0.05, 0);
+  const lids: THREE.Object3D[] = [];
+  for (const s of [-1, 1]) {
+    const eye = new THREE.CircleGeometry(0.075, 14);
+    mesh(head, eye, lam('#fffaf0'), s * 0.085, 0.07, 0.205, false);
+    const pupil = new THREE.CircleGeometry(0.038, 12);
+    mesh(head, pupil, new THREE.MeshBasicMaterial({ color: '#2a2238' }), s * 0.085, 0.07, 0.212, false);
+    // sleepy lids (scaled down to open the eyes)
+    const lid = new THREE.Group();
+    lid.position.set(s * 0.085, 0.07, 0.216);
+    mesh(lid, new THREE.CircleGeometry(0.08, 14, 0, Math.PI), lam('#86593f'), 0, 0, 0, false).rotation.z = 0;
+    mesh(lid, new THREE.CircleGeometry(0.08, 14, Math.PI, Math.PI), lam('#86593f'), 0, 0, 0, false);
+    head.add(lid);
+    lids.push(lid);
+    const tuft = new THREE.ConeGeometry(0.05, 0.13, 4);
+    const t = mesh(head, tuft, lam('#7d543d'), s * 0.13, 0.22, 0);
+    t.rotation.z = -s * 0.35;
+  }
+  const beak = new THREE.ConeGeometry(0.035, 0.08, 4);
+  beak.rotateX(Math.PI / 2 + 0.6);
+  mesh(head, beak, lam('#f0a640'), 0, 0.0, 0.215);
+  return { group: g, head, lids };
+}

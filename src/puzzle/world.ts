@@ -23,20 +23,39 @@ export function turn(x: number, z: number, k: number): [number, number] {
   return [-z, x];
 }
 
-/** Geometry of a puzzle level: where each block is, which ones are solid, and hit tests against them. */
+/** Geometry of a puzzle level: where each block is, which ones are solid, and hit tests against them.
+ * Everything it returns is in frame space: when gravity is flipped, heights are mirrored (y -> mirror - y). */
 export class World {
   readonly level: LevelDef;
+  readonly mir: number;
+  /** 1 normal gravity, -1 flipped */
+  gs: 1 | -1 = 1;
+  /** clock for moving blocks */
+  t = 0;
   private k = new Map<string, number>();
   private byId = new Map<string, BlockDef>();
+  /** when each switch turned on (world clock) */
+  private sw = new Map<string, number>();
+  /** slider positions, 0 at (x, z) .. 1 at `to` */
+  private sl = new Map<string, number>();
 
   constructor(level: LevelDef) {
     this.level = level;
+    this.mir = level.mirror ?? 0;
     for (const b of level.blocks) this.byId.set(b.id, b);
     this.reset();
   }
 
   reset() {
     for (const r of this.level.rotors) this.k.set(r.id, 0);
+    this.gs = 1;
+    this.sw.clear();
+    for (const b of this.level.blocks) if (b.slider) this.sl.set(b.id, 0);
+  }
+
+  /** a level height in frame space */
+  fy(y: number) {
+    return this.gs > 0 ? y : this.mir - y;
   }
 
   turns(rotor: string) {
@@ -47,39 +66,80 @@ export class World {
     this.k.set(rotor, k);
   }
 
+  isOn(sw: string) {
+    return this.sw.has(sw);
+  }
+
+  /** turn a switch on; `instant` makes its blocks appear at once */
+  switchOn(sw: string, instant = false) {
+    if (!this.sw.has(sw)) this.sw.set(sw, instant ? -1e9 : this.t);
+  }
+
+  slider(id: string) {
+    return this.sl.get(id) ?? 0;
+  }
+
+  setSlider(id: string, v: number) {
+    this.sl.set(id, v);
+  }
+
   def(id: string) {
     const d = this.byId.get(id);
     if (!d) throw new Error('no block ' + id);
     return d;
   }
 
-  solidNow(d: BlockDef) {
-    const w = d.solidWhen;
-    return !w || ((this.turns(w.rotor) % 4) + 4) % 4 === w.k;
+  /** how far a `when` block has appeared, 0..1 */
+  shown(d: BlockDef) {
+    if (!d.when) return 1;
+    const t0 = this.sw.get(d.when);
+    if (t0 === undefined) return 0;
+    return Math.max(0, Math.min(1, (this.t - t0 - (d.delay ?? 0)) / (d.dur ?? 0.6)));
   }
 
-  place(d: BlockDef): Solid {
-    let x = d.x;
-    let z = d.z;
-    let hw = d.w / 2;
-    let hd = d.d / 2;
+  solidNow(d: BlockDef) {
+    const w = d.solidWhen;
+    if (w && ((this.turns(w.rotor) % 4) + 4) % 4 !== w.k) return false;
+    return this.shown(d) >= 1;
+  }
+
+  /** level-space x, z of a block (rotors, sliders and flight paths applied), and its heading for paths */
+  xz(d: BlockDef, t = this.t): [number, number, number] {
+    if (d.path) {
+      const p = d.path;
+      const a = ((t / p.period + (p.phase ?? 0)) % 1) * Math.PI * 2;
+      // heading along the tangent, as a rotation about y for a model facing +x
+      return [p.cx + p.a * Math.cos(a), p.cz + p.b * Math.sin(a), Math.atan2(-p.b * Math.cos(a), -p.a * Math.sin(a))];
+    }
+    if (d.slider) {
+      const v = this.slider(d.id);
+      return [d.x + (d.slider.to[0] - d.x) * v, d.z + (d.slider.to[1] - d.z) * v, 0];
+    }
     if (d.rotor) {
       const r = this.level.rotors.find((q) => q.id === d.rotor)!;
-      const k = this.turns(d.rotor);
-      const [ox, oz] = turn(d.x, d.z, k);
-      x = r.x + ox;
-      z = r.z + oz;
-      if (k % 2) [hw, hd] = [hd, hw];
+      const [ox, oz] = turn(d.x, d.z, this.turns(d.rotor));
+      return [r.x + ox, r.z + oz, 0];
     }
-    return { def: d, x, z, hw, hd, r: d.w / 2, top: d.top, bot: d.bot };
+    return [d.x, d.z, 0];
+  }
+
+  place(d: BlockDef, t = this.t): Solid {
+    const [x, z] = this.xz(d, t);
+    let hw = d.w / 2;
+    let hd = d.d / 2;
+    if (d.rotor && this.turns(d.rotor) % 2) [hw, hd] = [hd, hw];
+    const top = this.gs > 0 ? d.top : this.mir - d.bot;
+    const bot = this.gs > 0 ? d.bot : this.mir - d.top;
+    return { def: d, x, z, hw, hd, r: d.w / 2, top, bot };
   }
 
   get(id: string) {
     return this.place(this.def(id));
   }
 
-  solids() {
-    return this.level.blocks.filter((d) => this.solidNow(d)).map((d) => this.place(d));
+  /** solid blocks at time t (defaults to now) */
+  solids(t = this.t) {
+    return this.level.blocks.filter((d) => this.solidNow(d)).map((d) => this.place(d, t));
   }
 }
 

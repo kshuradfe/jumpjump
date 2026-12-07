@@ -184,8 +184,15 @@ h1 { margin: 0; font: 400 clamp(58px, 17vw, 84px)/1 "ZCOOL KuaiLe", var(--cn); c
 
 .pz-top { position: fixed; z-index: 3; left: max(14px, env(safe-area-inset-left)); top: max(14px, env(safe-area-inset-top)); pointer-events: none; transition: opacity .5s }
 .pz-name { font: 400 19px/1.1 "ZCOOL KuaiLe", var(--cn); color: #fff; text-shadow: 0 2px 6px rgba(40, 30, 80, .45) }
+@media (max-width: 360px) { .pz-name { font-size: 15px } }
 .pz-stats { display: flex; gap: 8px; margin-top: 6px }
-.pz-stars, .pz-lives { display: flex; gap: 1px; padding: 4px 7px; border-radius: 99px; background: rgba(40, 32, 80, .28) }
+.pz-flash { position: absolute; inset: 0; opacity: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 50%, #fffdf5 0%, rgba(255, 248, 225, .92) 45%, rgba(255, 240, 210, .6) 100%) }
+.ico-page path:first-child { fill: rgba(255, 255, 255, .25); stroke: rgba(255, 255, 255, .55); stroke-width: 1.4 }
+.ico-page .fold, .ico-page .ink { fill: none; stroke: rgba(255, 255, 255, .45); stroke-width: 1.4; stroke-linecap: round }
+.ico-page.on path:first-child { fill: #fff6dc; stroke: #fff }
+.ico-page.on .fold { stroke: #c9a86a }
+.ico-page.on .ink { stroke: #5b4fa8 }
+.pz-stars, .pz-pages, .pz-lives { display: flex; gap: 1px; padding: 4px 7px; border-radius: 99px; background: rgba(40, 32, 80, .28) }
 .pz-ctrl { position: fixed; z-index: 3; right: max(12px, env(safe-area-inset-right)); top: max(12px, env(safe-area-inset-top)); display: flex; gap: 8px }
 .pz-small {
   min-height: 40px; min-width: 52px; padding: 0 14px; border: 0; border-radius: 99px; cursor: pointer; font: 700 14px var(--cn);

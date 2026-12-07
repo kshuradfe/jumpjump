@@ -60,7 +60,7 @@ export function PuzzleView({ levelId, charId, onClear, onExit }: Props) {
         <PuzzleHud
           hud={hud}
           onDir={(d) => gameRef.current?.setDir(d)}
-          onRotate={() => gameRef.current?.rotate()}
+          onRotate={() => gameRef.current?.act()}
           onRestart={again}
           onExit={onExit}
         />
@@ -87,7 +87,7 @@ export function PuzzleView({ levelId, charId, onClear, onExit }: Props) {
                   {' 积分'}
                 </div>
               ) : (
-                <div className="earn dim">{result.r.stars.every(Boolean) ? '三颗星砂全收集！' : '还有星砂藏在钟楼周围…'}</div>
+                <div className="earn dim">{result.r.stars.every(Boolean) ? '三颗星砂全收集！' : info.missText ?? '还有星砂没找到…'}</div>
               )}
             </>
           ) : (
